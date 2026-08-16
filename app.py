@@ -29,11 +29,12 @@ HTML_TEMPLATE = """
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Stealth Downloader - Dark Mode</title>
+    <title>Banner Generator</title>
     <style>
         :root {
             --bg-main: #1e1e1e;
             --bg-panel: #252526;
+            --bg-light: #2d2d2d;
             --border: #454545;
             --text-main: #cccccc;
             --text-muted: #858585;
@@ -81,9 +82,13 @@ HTML_TEMPLATE = """
         .company-section { background: var(--bg-panel); border-radius: 8px; padding: 20px; margin-bottom: 30px; box-shadow: 0 4px 8px rgba(0,0,0,0.2); border: 1px solid var(--border);}
         .company-section h3 { margin-top: 0; color: #ffffff; border-bottom: 2px solid var(--accent); padding-bottom: 10px; font-size: 22px;}
         
-        .banner-section { background: var(--bg-main); border-radius: 6px; padding: 15px; margin-bottom: 20px; border: 1px solid var(--border);}
-        .banner-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px solid var(--border);}
-        .banner-header h4 { margin: 0; color: #d7ba7d; font-size: 18px; }
+        .brand-section { background: var(--bg-light); border-radius: 6px; padding: 15px; margin-bottom: 20px; border: 1px solid var(--border); }
+        .brand-header { font-size: 18px; color: var(--text-main); margin-top: 0; margin-bottom: 15px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+
+        .banner-section { background: var(--bg-main); border-radius: 6px; padding: 15px; margin-bottom: 15px; border: 1px solid var(--border);}
+        .banner-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px dashed var(--border);}
+        .banner-header h4 { margin: 0; color: #d7ba7d; font-size: 16px; }
+        
         .btn-generate { background: var(--purple); color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 14px; transition: 0.2s;}
         .btn-generate:hover:not(:disabled) { background: #af73c9; }
         .btn-generate:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -128,7 +133,7 @@ HTML_TEMPLATE = """
 </head>
 <body>
     <div class="container">
-        <h2>Stealth Downloader</h2>
+        <h2>Banner Generator</h2>
         <div class="subtitle">OpenAI Generation + AI Bound-Box + Stability AI Native Outpainting</div>
         
         <!-- API KEYS SECTION -->
@@ -145,7 +150,7 @@ HTML_TEMPLATE = """
             </div>
             <div style="text-align: right; margin-top: 10px;">
                 <span id="keys-status" style="margin-right: 15px; font-size: 13px; font-weight: bold;"></span>
-                <button class="btn-generate" onclick="saveKeys()" type="button" style="background: var(--accent);">💾 Save Keys to Browser</button>
+                <button class="btn-generate" onclick="saveKeys()" type="button" style="background: var(--accent);">Save Keys to Browser</button>
             </div>
         </div>
 
@@ -164,7 +169,7 @@ HTML_TEMPLATE = """
                 localStorage.setItem('openai_key', document.getElementById('openai-key').value.trim());
                 localStorage.setItem('stability_key', document.getElementById('stability-key').value.trim());
                 const status = document.getElementById('keys-status');
-                status.innerText = "✅ Keys saved securely!";
+                status.innerText = "Keys saved securely.";
                 status.style.color = "var(--success)";
                 setTimeout(() => status.innerText = "", 3000);
             }
@@ -203,7 +208,7 @@ HTML_TEMPLATE = """
         {% else %}
             <div class="progress-container">
                 <div class="header-flex">
-                    <div class="status-text" id="status-text">Warming up stealth worker...</div>
+                    <div class="status-text" id="status-text">Warming up worker...</div>
                     <button id="stop-btn" class="btn-stop">STOP</button>
                 </div>
                 <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
@@ -219,45 +224,53 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
 
                 const hierarchy = {};
                 tasks.forEach((task, index) => {
-                    if (!hierarchy[task.company]) hierarchy[task.company] = {};
-                    if (!hierarchy[task.company][task.banner]) hierarchy[task.company][task.banner] = [];
-                    hierarchy[task.company][task.banner].push(index);
+                    if (!hierarchy[task.retailer]) hierarchy[task.retailer] = {};
+                    if (!hierarchy[task.retailer][task.brand]) hierarchy[task.retailer][task.brand] = {};
+                    if (!hierarchy[task.retailer][task.brand][task.banner]) hierarchy[task.retailer][task.brand][task.banner] = [];
+                    hierarchy[task.retailer][task.brand][task.banner].push(index);
                 });
 
                 const container = document.getElementById('hierarchy-container');
                 function safeId(str) { return btoa(encodeURIComponent(str)).replace(/[^a-zA-Z0-9]/g, ''); }
 
-                for (const comp in hierarchy) {
-                    let html = `<div class="company-section"><h3>🏢 ${comp}</h3>`;
-                    for (const ban in hierarchy[comp]) {
-                        const firstTaskIdx = hierarchy[comp][ban][0];
-                        const sessionDir = tasks[firstTaskIdx].session_dir;
-                        const uniqueId = safeId(comp + ban);
-                        
-                        html += `
-                        <div class="banner-section">
-                            <div class="banner-header">
-                                <h4>🖼️ ${ban}</h4>
-                                <button class="btn-generate" id="btn-gen-${uniqueId}" onclick="generateBanner('${comp.replace(/'/g, "\\'")}', '${ban.replace(/'/g, "\\'")}', '${sessionDir}', 'img-gen-${uniqueId}', 'btn-gen-${uniqueId}')">✨ Generate AI Banner</button>
-                            </div>
-                            <div id="img-gen-${uniqueId}" style="display:none;"></div>
-                            <div class="results-grid">`;
+                for (const ret in hierarchy) {
+                    let html = `<div class="company-section"><h3>Retailer: ${ret}</h3>`;
+                    
+                    for (const br in hierarchy[ret]) {
+                        html += `<div class="brand-section">
+                                    <h4 class="brand-header">Brand: ${br}</h4>`;
+                                    
+                        for (const ban in hierarchy[ret][br]) {
+                            const firstTaskIdx = hierarchy[ret][br][ban][0];
+                            const sessionDir = tasks[firstTaskIdx].session_dir;
+                            const uniqueId = safeId(ret + br + ban);
                             
-                        hierarchy[comp][ban].forEach(idx => {
                             html += `
-                                <div class="result-card" id="card-${idx}">
-                                    <div class="status-indicator">Waiting in queue...</div>
-                                    <div class="link-text"><a href="${tasks[idx].url}" target="_blank">Original Link</a></div>
+                            <div class="banner-section">
+                                <div class="banner-header">
+                                    <h4>Banner: ${ban}</h4>
+                                    <button class="btn-generate" id="btn-gen-${uniqueId}" onclick="generateBanner('${ret.replace(/'/g, "\\'")}', '${br.replace(/'/g, "\\'")}', '${ban.replace(/'/g, "\\'")}', '${sessionDir}', 'img-gen-${uniqueId}', 'btn-gen-${uniqueId}')">Generate AI Banner</button>
                                 </div>
-                            `;
-                        });
-                        html += `</div></div>`;
+                                <div id="img-gen-${uniqueId}" style="display:none;"></div>
+                                <div class="results-grid">`;
+                                
+                            hierarchy[ret][br][ban].forEach(idx => {
+                                html += `
+                                    <div class="result-card" id="card-${idx}">
+                                        <div class="status-indicator">Waiting in queue...</div>
+                                        <div class="link-text"><a href="${tasks[idx].url}" target="_blank">Original Link</a></div>
+                                    </div>
+                                `;
+                            });
+                            html += `</div></div>`;
+                        }
+                        html += `</div>`;
                     }
                     html += `</div>`;
                     container.innerHTML += html;
                 }
 
-                async function generateBanner(company, banner, session_dir, imgContainerId, btnId) {
+                async function generateBanner(retailer, brand, banner, session_dir, imgContainerId, btnId) {
                     const btn = document.getElementById(btnId);
                     const imgContainer = document.getElementById(imgContainerId);
                     
@@ -266,17 +279,18 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
                     const stabilityKey = document.getElementById('stability-key').value.trim();
 
                     if (!openaiKey || !stabilityKey) {
-                        alert("⚠️ Please enter both OpenAI and Stability API keys at the top of the page first.");
+                        alert("Please enter both OpenAI and Stability API keys at the top of the page first.");
                         return;
                     }
                     
                     btn.disabled = true;
-                    btn.innerText = "⏳ Generating...";
+                    btn.innerText = "Generating...";
                     imgContainer.style.display = 'block';
                     imgContainer.innerHTML = "<span class='loading-spinner'>Calling OpenAI & Stability APIs... this takes ~40s</span>";
 
                     let formData = new FormData();
-                    formData.append('company', company);
+                    formData.append('retailer', retailer);
+                    formData.append('brand', brand);
                     formData.append('banner', banner);
                     formData.append('session_dir', session_dir);
                     formData.append('prompt', PROMPT_TEXT);
@@ -307,16 +321,16 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
                                     </div>
                                 </div>
                             `;
-                            btn.innerText = "✅ Generated Successfully";
+                            btn.innerText = "Generated Successfully";
                         } else {
                             imgContainer.innerHTML = `<span class="error-text">API Error: ${result.error}</span>`;
                             btn.disabled = false;
-                            btn.innerText = "✨ Try Again";
+                            btn.innerText = "Try Again";
                         }
                     } catch (e) {
                         imgContainer.innerHTML = `<span class="error-text">Request failed to reach server.</span>`;
                         btn.disabled = false;
-                        btn.innerText = "✨ Try Again";
+                        btn.innerText = "Try Again";
                     }
                 }
 
@@ -353,7 +367,8 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
                         try {
                             let formData = new FormData();
                             formData.append('url', task.url);
-                            formData.append('company', task.company);
+                            formData.append('retailer', task.retailer);
+                            formData.append('brand', task.brand);
                             formData.append('banner', task.banner);
                             formData.append('session_dir', task.session_dir);
                             formData.append('index', index);
@@ -417,21 +432,6 @@ def sanitize_filename(name):
     name = re.sub(r'[\\/*?:"<>|]', "", name)
     return name[:100]
 
-def is_red(font):
-    if not font or not font.color: return False
-    c = font.color
-    if c.type == 'rgb' and c.rgb:
-        rgb = str(c.rgb).upper()
-        if len(rgb) >= 6:
-            hex_val = rgb[-6:]
-            if hex_val == '000000' or hex_val == 'FFFFFF': return False
-            try:
-                r, g, b = int(hex_val[0:2], 16), int(hex_val[2:4], 16), int(hex_val[4:6], 16)
-                if r > 100 and r > (g + 30) and r > (b + 30): return True
-            except: pass
-    elif c.type == 'indexed' and c.indexed in [2, 10]: return True
-    return False
-
 def find_main_image_url(soup, base_url):
     main_area = soup.find('main') or soup.find(id=lambda x: x and 'main' in x.lower()) or soup.find(class_=lambda x: x and 'main' in x.lower()) or soup
     for img in main_area.find_all('img'):
@@ -469,48 +469,59 @@ def index():
                     wb = openpyxl.load_workbook(file, data_only=True)
                     ws = wb.active
                     session_dir = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-                    current_company, current_banner_folder, box_counter = "Unknown_Company", "1. Unknown_Banner", 0
                     
-                    for row in ws.iter_rows(min_col=1, max_col=4):
-                        cell_a, cell_b, cell_d = row[0], row[1], row[3] 
-                        is_new_company = is_thick_border = is_red_text = False
+                    current_retailer = "Unknown_Retailer"
+                    current_brand = "Unknown_Brand"
+                    current_banner_folder = "1. Unknown_Banner"
+                    box_counter = 0
+                    
+                    # Read columns up to H (index 8)
+                    for row in ws.iter_rows(min_col=1, max_col=8):
+                        cell_retailer = row[1] # Column B
+                        cell_brand = row[2]    # Column C
+                        cell_banner = row[3]   # Column D
+                        cell_link = row[7]     # Column H
                         
-                        if cell_a.value and str(cell_a.value).strip():
-                            is_new_company = True
-                            current_company = sanitize_filename(str(cell_a.value).strip())
+                        if cell_retailer and cell_retailer.value and str(cell_retailer.value).strip():
+                            current_retailer = sanitize_filename(str(cell_retailer.value).strip())
                             
-                        for c in (cell_a, cell_b, cell_d):
-                            if c.border and c.border.top and c.border.top.style in ['medium', 'thick', 'double']:
-                                is_thick_border = True
-                                break
-                                
-                        if cell_b.value and str(cell_b.value).strip() and cell_b.font and is_red(cell_b.font):
-                            is_red_text = True
-                                
-                        if is_new_company or is_thick_border or is_red_text:
+                        if cell_brand and cell_brand.value and str(cell_brand.value).strip():
+                            current_brand = sanitize_filename(str(cell_brand.value).strip())
+                            
+                        if cell_banner and cell_banner.value and str(cell_banner.value).strip():
                             box_counter += 1
-                            if is_red_text:
-                                raw_banner = str(cell_b.value).strip()
-                                if '\n' in raw_banner: raw_banner = raw_banner.split('\n')[0]
-                                if ':' in raw_banner:
-                                    parts = raw_banner.split(':', 1)
-                                    if len(parts[0]) < 60: raw_banner = parts[0]
-                                current_banner_folder = f"{box_counter}. {sanitize_filename(raw_banner.strip())}"
-                            else:
-                                if cell_b.value and str(cell_b.value).strip():
-                                    current_banner_folder = f"{box_counter}. {sanitize_filename(str(cell_b.value).strip())}"
-                                else: current_banner_folder = f"{box_counter}. Unknown_Banner"
+                            raw_banner = str(cell_banner.value).strip()
+                            if '\n' in raw_banner: raw_banner = raw_banner.split('\n')[0]
+                            if ':' in raw_banner:
+                                parts = raw_banner.split(':', 1)
+                                if len(parts[0]) < 60: raw_banner = parts[0]
+                            current_banner_folder = f"{box_counter}. {sanitize_filename(raw_banner.strip())}"
                             
-                        url = None
-                        if cell_d.hyperlink and cell_d.hyperlink.target: url = cell_d.hyperlink.target
-                        elif cell_d.value:
-                            val = str(cell_d.value).strip()
-                            if val.startswith('http'): url = val
+                        urls = []
+                        # Look for embedded hyperlink first
+                        if cell_link and cell_link.hyperlink and cell_link.hyperlink.target:
+                            target = str(cell_link.hyperlink.target).strip()
+                            if target.startswith('http'): 
+                                urls.append(target)
+                        
+                        # Look for raw text strings (split by any whitespace or newline to get ALL links in the cell)
+                        if cell_link and cell_link.value:
+                            val = str(cell_link.value)
+                            for chunk in val.split():
+                                chunk = chunk.strip()
+                                if chunk.startswith('http') and chunk not in urls:
+                                    urls.append(chunk)
                                 
-                        if url:
-                            tasks.append({'url': url, 'company': current_company, 'banner': current_banner_folder, 'session_dir': session_dir})
+                        for u in urls:
+                            tasks.append({
+                                'url': u, 
+                                'retailer': current_retailer, 
+                                'brand': current_brand, 
+                                'banner': current_banner_folder, 
+                                'session_dir': session_dir
+                            })
                             
-                    if not tasks: error_msg = "No valid links found in Column D."
+                    if not tasks: error_msg = "No valid links found in Column H."
                 except Exception as e: error_msg = f"Error reading Excel file: {str(e)}"
             else: error_msg = "Invalid file format. Please upload an .xlsx file."
                 
@@ -519,7 +530,8 @@ def index():
 @app.route('/download_single', methods=['POST'])
 def download_single():
     url = request.form.get('url')
-    company = request.form.get('company')
+    retailer = request.form.get('retailer')
+    brand = request.form.get('brand')
     banner = request.form.get('banner')
     session_dir = request.form.get('session_dir')
     index = request.form.get('index', '0')
@@ -566,7 +578,7 @@ def download_single():
         ext = os.path.splitext(parsed_url.path)[1]
         if not ext or len(ext) > 5: ext = '.jpg'
         
-        target_dir = os.path.join(BASE_DIR, session_dir, company, banner)
+        target_dir = os.path.join(BASE_DIR, session_dir, retailer, brand, banner)
         os.makedirs(target_dir, exist_ok=True)
         
         filename = f"product_{index}{ext}"
@@ -575,17 +587,17 @@ def download_single():
         with open(filepath, 'wb') as f: 
             f.write(img_response.content)
             
-        return jsonify({"success": True, "image_path": f"{session_dir}/{company}/{banner}/{filename}"})
+        return jsonify({"success": True, "image_path": f"{session_dir}/{retailer}/{brand}/{banner}/{filename}"})
     except: 
         return jsonify({"success": False, "error": "Failed to save file."})
 
 @app.route('/generate_banner', methods=['POST'])
 def generate_banner():
-    # Extract keys safely from the request sent by the frontend
     api_key = request.form.get('openai_key')
     stability_key = request.form.get('stability_key')
     
-    company = request.form.get('company')
+    retailer = request.form.get('retailer')
+    brand = request.form.get('brand')
     banner = request.form.get('banner')
     session_dir = request.form.get('session_dir')
     prompt = request.form.get('prompt')
@@ -600,10 +612,11 @@ def generate_banner():
         from openai import OpenAI
         client = OpenAI(api_key=api_key)
         
-        target_dir = os.path.join(BASE_DIR, session_dir, company, banner)
+        target_dir = os.path.join(BASE_DIR, session_dir, retailer, brand, banner)
         os.makedirs(target_dir, exist_ok=True)
         
-        product_files = [f for f in os.listdir(target_dir) if f.startswith("product_") and f.lower().endswith(('.png', '.jpg', '.jpeg'))]
+        # Include extra formats like .webp and .avif just in case the server saved them
+        product_files = [f for f in os.listdir(target_dir) if f.startswith("product_") and f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.avif', '.heic'))]
         if not product_files:
             return jsonify({"success": False, "error": "No product images found to use as reference."})
 
@@ -611,11 +624,18 @@ def generate_banner():
         # STEP 1: GENERATE ORIGINAL 1024x1024
         # ==========================================
         ref_img = Image.new('RGBA', (1024, 1024), (255, 255, 255, 0))
-        spacing = 1024 // min(len(product_files), 4)
         
-        for i, p_file in enumerate(product_files[:4]):
+        # Dynamically scale thumbnail size and spacing based on up to 6 products
+        max_items = len(product_files)
+        if max_items > 6: 
+            max_items = 6
+            
+        spacing = 1024 // max_items
+        thumb_size = min(240, spacing - 10)
+        
+        for i, p_file in enumerate(product_files[:6]):
             p = Image.open(os.path.join(target_dir, p_file)).convert("RGBA")
-            p.thumbnail((240, 240))
+            p.thumbnail((thumb_size, thumb_size))
             x_pos = (i * spacing) + (spacing // 2) - (p.width // 2)
             y_pos = 512 - (p.height // 2)
             ref_img.paste(p, (x_pos, y_pos))
@@ -672,7 +692,6 @@ def generate_banner():
         # ==========================================
         # STEP 3: PREPARE BASE IMAGE FOR 1300x300
         # ==========================================
-        # Resize cropped image so height is exactly 300
         new_w = int(img_cropped.width * (300 / img_cropped.height))
         img_300 = img_cropped.resize((new_w, 300), Image.Resampling.LANCZOS)
         
@@ -690,7 +709,6 @@ def generate_banner():
             paste_x = (1300 - new_w) // 2
             right_pad = 1300 - new_w - paste_x
 
-            # Create the 1300x300 Before AI image
             before_1300 = Image.new("RGB", (1300, 300), (255, 255, 255))
             before_1300.paste(img_300, (paste_x, 0))
             before_1300.save(os.path.join(target_dir, file_1300_before))
@@ -740,14 +758,12 @@ def generate_banner():
         # ==========================================
         # STEP 5: 418x567 IMAGE GENERATION
         # ==========================================
-        # We shrink the effectively cropped 1024 product box proportionally so it fits within 418x418
         ratio_418 = min(418 / img_cropped.width, 418 / img_cropped.height)
         new_w_418 = int(img_cropped.width * ratio_418)
         new_h_418 = int(img_cropped.height * ratio_418)
         
         img_418_base = img_cropped.resize((new_w_418, new_h_418), Image.Resampling.LANCZOS)
         
-        # Calculate padding needed to build a 418x567 image natively while keeping the products pasted exactly at the bottom
         pad_down = 0
         pad_up = 567 - new_h_418
         pad_left = (418 - new_w_418) // 2
@@ -795,8 +811,7 @@ def generate_banner():
                 err_info = response_418.text
             return jsonify({"success": False, "error": f"Stability AI Error (418x567): {err_info}"})
 
-        # Return explicit final representations to the web UI
-        base_path = f"{session_dir}/{company}/{banner}"
+        base_path = f"{session_dir}/{retailer}/{brand}/{banner}"
         
         return jsonify({
             "success": True, 
