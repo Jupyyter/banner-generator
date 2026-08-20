@@ -1,26 +1,23 @@
 import os
 import re
 import time
+import math
 import threading
 import webbrowser
 import base64
 import io
 import requests
-from datetime import datetime
+from datetime import datetime, date
 from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 from flask import Flask, request, render_template_string, send_from_directory, jsonify
 import openpyxl
 from curl_cffi import requests as curl_req
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageDraw
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# ==========================================
-# Initialize the session GLOBALLY so cookies 
-# and progression carry over across multiple links and retries!
-# ==========================================
 scraper_session = curl_req.Session(impersonate="chrome120")
 
 HTML_TEMPLATE = """
@@ -53,7 +50,6 @@ HTML_TEMPLATE = """
         h2 { text-align: center; color: #ffffff; font-weight: 400; letter-spacing: 1px; margin-bottom: 5px;}
         .subtitle { text-align: center; color: var(--text-muted); font-size: 14px; margin-bottom: 30px; }
         
-        /* API Keys Section Styles */
         .api-keys-section { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; padding: 20px; margin-bottom: 20px; }
         .input-group { margin-bottom: 10px; text-align: left; }
         .input-group label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom: 5px; font-weight: 600;}
@@ -86,12 +82,81 @@ HTML_TEMPLATE = """
         .brand-header { font-size: 18px; color: var(--text-main); margin-top: 0; margin-bottom: 15px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 
         .banner-section { background: var(--bg-main); border-radius: 6px; padding: 15px; margin-bottom: 15px; border: 1px solid var(--border);}
-        .banner-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px dashed var(--border);}
+        .banner-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px dashed var(--border);}
         .banner-header h4 { margin: 0; color: #d7ba7d; font-size: 16px; }
         
-        .btn-generate { background: var(--purple); color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 14px; transition: 0.2s;}
-        .btn-generate:hover:not(:disabled) { background: #af73c9; }
+        /* 4-COLUMN METADATA BAR */
+        .banner-meta-grid {
+            display: grid;
+            grid-template-columns: 0.9fr 1.8fr 1.1fr 1.2fr;
+            gap: 12px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 10px 15px;
+            margin-bottom: 15px;
+            align-items: center;
+        }
+        .meta-col { display: flex; flex-direction: column; gap: 3px; }
+        
+        /* UNSELECTABLE / GHOST LABELS */
+        .meta-label { 
+            font-size: 11px; 
+            color: var(--text-muted); 
+            text-transform: uppercase; 
+            font-weight: 700; 
+            letter-spacing: 0.5px;
+            user-select: none;
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+            pointer-events: none;
+            cursor: default;
+        }
+        
+        .meta-value { font-size: 13px; color: #ffffff; font-weight: 600; word-break: break-word; }
+
+        .action-buttons { display: flex; gap: 10px; align-items: center; position: relative;}
+        .btn-generate { background: var(--purple); color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 14px; transition: 0.2s; display: inline-flex; align-items: center; gap: 6px;}
+        .btn-generate:hover:not(:disabled) { opacity: 0.85; }
         .btn-generate:disabled { opacity: 0.6; cursor: not-allowed; }
+
+        /* DROPDOWN MENU STYLES */
+        .dropdown { position: relative; display: inline-block; }
+        .dropdown-btn { background: var(--bg-light); color: #fff; border: 1px solid var(--border); }
+        .dropdown-btn .caret { font-size: 10px; transition: transform 0.2s ease; display: inline-block; margin-left: 4px; }
+        .dropdown.open .caret { transform: rotate(180deg); }
+        
+        .dropdown-menu {
+            display: none;
+            position: absolute;
+            right: 0;
+            top: calc(100% + 5px);
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+            z-index: 1000;
+            min-width: 170px;
+            overflow: hidden;
+            flex-direction: column;
+        }
+        .dropdown-menu.show { display: flex; }
+        .dropdown-item {
+            background: transparent;
+            color: #ffffff;
+            padding: 10px 14px;
+            border: none;
+            text-align: left;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            width: 100%;
+            transition: background 0.15s;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+        .dropdown-item:last-child { border-bottom: none; }
+        .dropdown-item:hover { background: var(--accent); color: #fff; }
         
         .results-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; }
         .result-card { background: var(--bg-panel); border: 1px solid var(--border); padding: 10px; border-radius: 6px; text-align: center; display: flex; flex-direction: column; justify-content: space-between; }
@@ -103,18 +168,9 @@ HTML_TEMPLATE = """
         
         .error-text { font-size: 13px; color: var(--error); font-weight: bold; }
         .warning-text { font-size: 13px; color: var(--warning); font-weight: bold; }
-        .status-indicator { font-size: 12px; color: var(--text-muted); margin: 10px 0; }
         
-        .progress-container { margin-bottom: 20px; background: var(--bg-panel); padding: 20px; border-radius: 6px; border: 1px solid var(--border); }
-        .progress-bar { width: 100%; background-color: var(--bg-main); border-radius: 4px; overflow: hidden; margin-top: 15px; height: 8px; }
-        .progress-fill { height: 100%; background-color: var(--accent); width: 0%; transition: width 0.3s ease; }
-        
-        .header-flex { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
-        .status-text { font-weight: bold; font-size: 15px; color: var(--text-main); margin-right: 20px; }
-        
-        .btn-stop { background: transparent; color: var(--error); border: 2px solid var(--error); border-radius: 4px; padding: 8px 24px; font-size: 13px; font-weight: bold; cursor: pointer; transition: 0.2s;}
-        .btn-stop:hover { background: var(--error); color: white; }
         .loading-spinner { color: var(--accent); font-weight: bold; margin: 15px 0; display: block;}
+        .queue-status-bar { margin-bottom: 20px; font-weight: bold; color: var(--accent); font-size: 15px; }
 
         .banner-results-container {
             display: flex;
@@ -134,7 +190,7 @@ HTML_TEMPLATE = """
 <body>
     <div class="container">
         <h2>Banner Generator</h2>
-        <div class="subtitle">OpenAI Generation + AI Bound-Box + Stability AI Native Outpainting</div>
+        <div class="subtitle">OpenAI Generation + 2D Directional FLUX Studio Expansion</div>
         
         <!-- API KEYS SECTION -->
         <div class="api-keys-section">
@@ -144,8 +200,8 @@ HTML_TEMPLATE = """
                     <input type="password" id="openai-key" placeholder="sk-proj-...">
                 </div>
                 <div class="input-group" style="flex: 1; min-width: 250px;">
-                    <label>Stability API Key</label>
-                    <input type="password" id="stability-key" placeholder="sk-...">
+                    <label>Fal.ai (FLUX) API Key</label>
+                    <input type="password" id="fal-key" placeholder="key_...">
                 </div>
             </div>
             <div style="text-align: right; margin-top: 10px;">
@@ -155,24 +211,44 @@ HTML_TEMPLATE = """
         </div>
 
         <script>
-            // Load keys from local storage on page load
             document.addEventListener("DOMContentLoaded", () => {
                 if(localStorage.getItem('openai_key')) {
                     document.getElementById('openai-key').value = localStorage.getItem('openai_key');
                 }
-                if(localStorage.getItem('stability_key')) {
-                    document.getElementById('stability-key').value = localStorage.getItem('stability_key');
+                if(localStorage.getItem('fal_key')) {
+                    document.getElementById('fal-key').value = localStorage.getItem('fal_key');
                 }
             });
 
             function saveKeys() {
                 localStorage.setItem('openai_key', document.getElementById('openai-key').value.trim());
-                localStorage.setItem('stability_key', document.getElementById('stability-key').value.trim());
+                localStorage.setItem('fal_key', document.getElementById('fal-key').value.trim());
                 const status = document.getElementById('keys-status');
                 status.innerText = "Keys saved securely.";
                 status.style.color = "var(--success)";
                 setTimeout(() => status.innerText = "", 3000);
             }
+
+            function toggleDropdown(uniqueId) {
+                const menu = document.getElementById(`dropdown-menu-${uniqueId}`);
+                const dd = document.getElementById(`dropdown-${uniqueId}`);
+                if (menu) {
+                    const isShown = menu.classList.contains('show');
+                    document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('show'));
+                    document.querySelectorAll('.dropdown').forEach(d => d.classList.remove('open'));
+                    if (!isShown) {
+                        menu.classList.add('show');
+                        if (dd) dd.classList.add('open');
+                    }
+                }
+            }
+
+            window.addEventListener('click', (e) => {
+                if (!e.target.closest('.dropdown')) {
+                    document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('show'));
+                    document.querySelectorAll('.dropdown').forEach(d => d.classList.remove('open'));
+                }
+            });
         </script>
 
         {% if error_msg %}
@@ -206,21 +282,28 @@ HTML_TEMPLATE = """
                 });
             </script>
         {% else %}
-            <div class="progress-container">
-                <div class="header-flex">
-                    <div class="status-text" id="status-text">Warming up worker...</div>
-                    <button id="stop-btn" class="btn-stop">STOP</button>
-                </div>
-                <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
-            </div>
-
+            
+            <div class="queue-status-bar" id="queue-status"></div>
             <div id="hierarchy-container"></div>
 
             <script>
                 const tasks = {{ tasks|tojson }};
-                const PROMPT_TEXT = `Creează un vizual de produs foarte clean, premium, tip reclamă de cosmetice / beauty editorial, folosind EXACT produsele încărcate de mine ca referință. IMPORTANT: nu modifica sub nicio formă ambalajele produselor. Păstrează exact forma, proporțiile, capacele, culorile, logo-urile, fonturile, textele, liniile grafice, ilustrațiile și toate detaliile de pe etichetă. Nu recrea și nu redesena produsele — doar integrează-le în scenă. Aranjează produsele creativ și elegant, nu neapărat perfect aliniate, dar păstrează o compoziție aerisită și echilibrată. Produsele trebuie să fie clar vizibile și să rămână elementul principal al imaginii. Fundal curat, minimalist, în nuanțe care se potrivesc cromatic cu ambalajele. Aspect luminos, glossy, foarte premium, cu reflexii fine, highlights de studio și umbre naturale, corecte. Fără elemente decorative inutile. Dacă adaugi props, acestea trebuie să fie foarte puține, discrete și integrate natural, fără să aglomereze vizualul și fără să acopere produsele. Lasă suficient spațiu negativ în jurul produselor pentru text. Nu adăuga text suplimentar în imagine. Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad, sophisticated studio lighting, realistic product photography, premium commercial finish.
+                
+                const PROMPT_TEXT = `Creează un vizual de produs foarte clean, premium, tip reclamă de cosmetice / beauty editorial, folosind EXACT produsele încărcate de mine ca referință.
 
-SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar dreptunghiular subțire (un bounding box / border doar din contur) de culoare VERDE NEON STRĂLUCITOR care să înconjoare perfect întregul grup de produse. Nu acoperi produsele, doar trage acest contur verde neon în jurul lor. Acesta ne este necesar pentru a decupa imaginea.`;
+IMPORTANT: nu modifica sub nicio formă ambalajele produselor. Păstrează exact forma, proporțiile, capacele, culorile, logo-urile, fonturile, textele, liniile grafice, ilustrațiile și toate detaliile de pe etichetă. Nu recrea și nu redesena produsele — doar integrează-le în scenă.
+
+Aranjează produsele creativ și elegant, nu neapărat perfect aliniate, dar păstrează o compoziție aerisită și echilibrată. Produsele trebuie să fie clar vizibile și să rămână elementul principal al imaginii.
+
+Fundal curat, minimalist, în nuanțe care se potrivesc cromatic cu ambalajele. Aspect luminos, glossy, foarte premium, cu reflexii fine, highlights de studio și umbre naturale, corecte.
+
+Fără elemente decorative inutile. Dacă adaugi props, acestea trebuie să fie foarte puține, discrete și integrate natural, fără să aglomereze vizualul și fără să acopere produsele.
+
+Lasă suficient spațiu negativ în jurul produselor pentru text.
+
+Nu adăuga text suplimentar în imagine.
+
+Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad, sophisticated studio lighting, realistic product photography, premium commercial finish.`;
 
                 const hierarchy = {};
                 tasks.forEach((task, index) => {
@@ -230,10 +313,43 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
                     hierarchy[task.retailer][task.brand][task.banner].push(index);
                 });
 
+                const sortedRetailers = Object.keys(hierarchy).sort((a, b) => {
+                    const countBanners = (ret) => {
+                        let count = 0;
+                        for (let br in hierarchy[ret]) {
+                            count += Object.keys(hierarchy[ret][br]).length;
+                        }
+                        return count;
+                    };
+                    return countBanners(a) - countBanners(b);
+                });
+
                 const container = document.getElementById('hierarchy-container');
                 function safeId(str) { return btoa(encodeURIComponent(str)).replace(/[^a-zA-Z0-9]/g, ''); }
+                
+                function getEscapeParams(ret, br, ban, dir, imgId, btnId) {
+                    const p_ret = ret.replace(/'/g, "\\'");
+                    const p_br = br.replace(/'/g, "\\'");
+                    const p_ban = ban.replace(/'/g, "\\'");
+                    return `'${p_ret}', '${p_br}', '${p_ban}', '${dir}', '${imgId}', '${btnId}'`;
+                }
 
-                for (const ret in hierarchy) {
+                function renderCompletedButtons(params, uniqueId) {
+                    return `
+                        <button class="btn-generate" disabled style="background:var(--bg-light); color:var(--text-muted); cursor:default;">Generated Successfully</button>
+                        <div class="dropdown" id="dropdown-${uniqueId}">
+                            <button class="btn-generate dropdown-btn" onclick="toggleDropdown('${uniqueId}')" type="button">
+                                Retry <span class="caret">▼</span>
+                            </button>
+                            <div class="dropdown-menu" id="dropdown-menu-${uniqueId}">
+                                <button class="dropdown-item" onclick="confirmRetry(${params}, 2)">Retry Banners</button>
+                                <button class="dropdown-item" onclick="confirmRetry(${params}, 1)">Retry Helper (From 0)</button>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                for (const ret of sortedRetailers) {
                     let html = `<div class="company-section"><h3>Retailer: ${ret}</h3>`;
                     
                     for (const br in hierarchy[ret]) {
@@ -242,22 +358,56 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
                                     
                         for (const ban in hierarchy[ret][br]) {
                             const firstTaskIdx = hierarchy[ret][br][ban][0];
-                            const sessionDir = tasks[firstTaskIdx].session_dir;
+                            const firstTask = tasks[firstTaskIdx];
+                            const sessionDir = firstTask.session_dir;
                             const uniqueId = safeId(ret + br + ban);
+                            
+                            const offerType = firstTask.offer_type || "—";
+                            const headline = firstTask.headline || "—";
+                            const period = firstTask.period || "—";
+                            const comments = firstTask.comments || "—";
+                            
+                            const params = getEscapeParams(ret, br, ban, sessionDir, `img-gen-${uniqueId}`, `action-btn-${uniqueId}`);
+                            const indicesArr = `[${hierarchy[ret][br][ban].join(',')}]`;
                             
                             html += `
                             <div class="banner-section">
                                 <div class="banner-header">
                                     <h4>Banner: ${ban}</h4>
-                                    <button class="btn-generate" id="btn-gen-${uniqueId}" onclick="generateBanner('${ret.replace(/'/g, "\\'")}', '${br.replace(/'/g, "\\'")}', '${ban.replace(/'/g, "\\'")}', '${sessionDir}', 'img-gen-${uniqueId}', 'btn-gen-${uniqueId}')">Generate AI Banner</button>
+                                    <div class="action-buttons" id="action-btn-${uniqueId}">
+                                        <button class="btn-generate" id="btn-dl-${uniqueId}" onclick="queueDownload(${params}, ${indicesArr})">Download Images</button>
+                                    </div>
                                 </div>
+                                
+                                <!-- 4-COLUMN METADATA DISPLAY WITH GHOST LABELS -->
+                                <div class="banner-meta-grid">
+                                    <div class="meta-col">
+                                        <span class="meta-label">Offer Type</span>
+                                        <span class="meta-value" style="color: var(--success);">${offerType}</span>
+                                    </div>
+                                    <div class="meta-col">
+                                        <span class="meta-label">Headline</span>
+                                        <span class="meta-value" style="color: #ffffff;">${headline}</span>
+                                    </div>
+                                    <div class="meta-col">
+                                        <span class="meta-label">Campaign Period</span>
+                                        <span class="meta-value" style="color: var(--link);">${period}</span>
+                                    </div>
+                                    <div class="meta-col">
+                                        <span class="meta-label">Other Comments</span>
+                                        <span class="meta-value" style="color: #d7ba7d;">${comments}</span>
+                                    </div>
+                                </div>
+
                                 <div id="img-gen-${uniqueId}" style="display:none;"></div>
                                 <div class="results-grid">`;
                                 
                             hierarchy[ret][br][ban].forEach(idx => {
                                 html += `
                                     <div class="result-card" id="card-${idx}">
-                                        <div class="status-indicator">Waiting in queue...</div>
+                                        <div id="indicator-${idx}" data-success="false">
+                                            <span style="font-size: 12px; color: var(--text-muted);">Waiting to download...</span>
+                                        </div>
                                         <div class="link-text"><a href="${tasks[idx].url}" target="_blank">Original Link</a></div>
                                     </div>
                                 `;
@@ -270,100 +420,80 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
                     container.innerHTML += html;
                 }
 
-                async function generateBanner(retailer, brand, banner, session_dir, imgContainerId, btnId) {
-                    const btn = document.getElementById(btnId);
-                    const imgContainer = document.getElementById(imgContainerId);
-                    
-                    // Fetch keys directly from inputs (which were loaded from localStorage)
-                    const openaiKey = document.getElementById('openai-key').value.trim();
-                    const stabilityKey = document.getElementById('stability-key').value.trim();
+                const downloadQueue = [];
+                let isDownloading = false;
+                const MAX_RETRIES = 5;
 
-                    if (!openaiKey || !stabilityKey) {
-                        alert("Please enter both OpenAI and Stability API keys at the top of the page first.");
-                        return;
+                function updateQueueStatus() {
+                    const qs = document.getElementById('queue-status');
+                    if (downloadQueue.length > 0 || isDownloading) {
+                        qs.innerHTML = `Queue Active: Processing downloads. ${downloadQueue.length} banner(s) in waiting list...`;
+                    } else {
+                        qs.innerHTML = ``;
                     }
-                    
-                    btn.disabled = true;
-                    btn.innerText = "Generating...";
-                    imgContainer.style.display = 'block';
-                    imgContainer.innerHTML = "<span class='loading-spinner'>Calling OpenAI & Stability APIs... this takes ~40s</span>";
+                }
 
-                    let formData = new FormData();
-                    formData.append('retailer', retailer);
-                    formData.append('brand', brand);
-                    formData.append('banner', banner);
-                    formData.append('session_dir', session_dir);
-                    formData.append('prompt', PROMPT_TEXT);
-                    formData.append('openai_key', openaiKey);
-                    formData.append('stability_key', stabilityKey);
-
-                    try {
-                        let res = await fetch('/generate_banner', { method: 'POST', body: formData });
-                        let result = await res.json();
-                        
-                        if (result.success) {
-                            let t = new Date().getTime();
-                            imgContainer.innerHTML = `
-                                <div class="banner-results-container">
-                                    <div class="banner-res-item">
-                                        <h5>1024 x 1024 (Original)</h5>
-                                        <img src="/downloads/${result.images['1024x1024']}?t=${t}" style="max-height: 250px; object-fit: contain;">
-                                    </div>
-                                    <hr style="border-color: #333; width: 100%; margin: 10px 0;">
-                                    <div class="banner-res-item">
-                                        <h5>1300 x 300</h5>
-                                        <img src="/downloads/${result.images['1300x300']}?t=${t}">
-                                    </div>
-                                    <hr style="border-color: #333; width: 100%; margin: 10px 0;">
-                                    <div class="banner-res-item">
-                                        <h5>418 x 567</h5>
-                                        <img src="/downloads/${result.images['418x567']}?t=${t}" style="max-height: 400px; object-fit: contain;">
-                                    </div>
-                                </div>
-                            `;
-                            btn.innerText = "Generated Successfully";
-                        } else {
-                            imgContainer.innerHTML = `<span class="error-text">API Error: ${result.error}</span>`;
-                            btn.disabled = false;
-                            btn.innerText = "Try Again";
+                function queueDownload(retailer, brand, banner, sessionDir, imgContainerId, btnContainerId, taskIndices) {
+                    const btnContainer = document.getElementById(btnContainerId);
+                    if (btnContainer) {
+                        const buttons = btnContainer.querySelectorAll('button');
+                        if (buttons.length > 0) {
+                            buttons[0].innerText = "downloading images...";
+                            buttons.forEach(b => {
+                                b.disabled = true;
+                                b.style.cursor = "not-allowed";
+                            });
                         }
-                    } catch (e) {
-                        imgContainer.innerHTML = `<span class="error-text">Request failed to reach server.</span>`;
-                        btn.disabled = false;
-                        btn.innerText = "Try Again";
                     }
+                    
+                    downloadQueue.push({ retailer, brand, banner, sessionDir, imgContainerId, btnContainerId, taskIndices });
+                    updateQueueStatus();
+                    processDownloadQueue();
                 }
 
-                let currentIndex = 0;
-                let completedCount = 0;
-                let isStopped = false; 
-                const MAX_RETRIES = 5; 
-
-                document.getElementById('stop-btn').addEventListener('click', () => {
-                    isStopped = true;
-                    document.getElementById('status-text').innerHTML = "<span style='color: var(--error);'>Processing Stopped by User.</span>";
-                    document.getElementById('stop-btn').style.display = 'none';
-                });
-
-                async function startWorkers() {
-                    processNext();
+                async function processDownloadQueue() {
+                    if (isDownloading || downloadQueue.length === 0) return;
+                    isDownloading = true;
+                    updateQueueStatus();
+                    
+                    const job = downloadQueue.shift();
+                    let allSuccess = true;
+                    
+                    for (let i = 0; i < job.taskIndices.length; i++) {
+                        const idx = job.taskIndices[i];
+                        const success = await downloadSingleWithRetry(idx);
+                        if (!success) allSuccess = false;
+                        if (i < job.taskIndices.length - 1) {
+                            await new Promise(r => setTimeout(r, Math.floor(Math.random() * 2000) + 2000));
+                        }
+                    }
+                    
+                    const btnContainer = document.getElementById(job.btnContainerId);
+                    const params = getEscapeParams(job.retailer, job.brand, job.banner, job.sessionDir, job.imgContainerId, job.btnContainerId);
+                    
+                    if (allSuccess) {
+                        btnContainer.innerHTML = `<button class="btn-generate" onclick="generateBanner(${params}, 1)">Generate Helper Image</button>`;
+                    } else {
+                        btnContainer.innerHTML = `
+                            <button class="btn-generate" id="btn-dl-${job.btnContainerId}" style="background:var(--warning)" onclick="queueDownload(${params}, [${job.taskIndices.join(',')}])">Retry Downloads</button>
+                            <button class="btn-generate" onclick="generateBanner(${params}, 1)">Generate Anyway</button>
+                        `;
+                    }
+                    
+                    isDownloading = false;
+                    updateQueueStatus();
+                    await new Promise(r => setTimeout(r, Math.floor(Math.random() * 3000) + 2000));
+                    processDownloadQueue();
                 }
 
-                async function processNext() {
-                    if (isStopped || currentIndex >= tasks.length) return; 
-
-                    const index = currentIndex++;
+                async function downloadSingleWithRetry(index) {
                     const task = tasks[index];
-                    const indicator = document.querySelector(`#card-${index} .status-indicator`);
+                    let indicator = document.getElementById(`indicator-${index}`);
+                    
+                    if (indicator.dataset.success === "true") return true;
 
                     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-                        if (isStopped) {
-                            indicator.outerHTML = `<div class="error-text">Stopped</div>`;
-                            return;
-                        }
-
                         indicator.innerHTML = `<span class='loading-spinner'>Downloading... ${attempt > 1 ? '(Retry '+attempt+')' : ''}</span>`;
-                        
                         try {
                             let formData = new FormData();
                             formData.append('url', task.url);
@@ -377,48 +507,185 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
                             let result = await response.json();
 
                             if (result.success) {
-                                indicator.outerHTML = `<img src="/downloads/${result.image_path}" alt="Product">`;
-                                break; 
-                            } else if (result.error.includes("Rate Limited") || result.error.includes("Bot Blocked")) {
+                                indicator.innerHTML = `<img src="/downloads/${result.image_path}" alt="Product">`;
+                                indicator.dataset.success = "true";
+                                return true;
+                            } else if (result.error.includes("Rate Limited") || result.error.includes("Bot Blocked") || result.error.includes("Timeout")) {
                                 if (attempt === MAX_RETRIES) {
-                                    indicator.outerHTML = `<div class="error-text">Failed: Protected (Session Failed)</div>`;
-                                    break;
+                                    indicator.innerHTML = `<div class="error-text" style="font-size:12px;">Failed: Protected/Timeout</div>`;
+                                    return false;
                                 }
                                 let waitTime = attempt * 8000; 
-                                indicator.innerHTML = `<span class='warning-text'>Security check! Retrying in ${waitTime/1000}s...</span>`;
+                                indicator.innerHTML = `<span class='warning-text' style="font-size:12px;">Network check! Retrying in ${waitTime/1000}s...</span>`;
                                 await new Promise(r => setTimeout(r, waitTime));
                             } else {
-                                indicator.outerHTML = `<div class="error-text">Failed: ${result.error}</div>`;
-                                break; 
+                                indicator.innerHTML = `<div class="error-text" style="font-size:11px;">${result.error}</div>`;
+                                return false; 
                             }
                         } catch (e) {
-                            indicator.outerHTML = `<div class="error-text">Connection issue.</div>`;
-                            break;
+                            indicator.innerHTML = `<div class="error-text" style="font-size:12px;">Connection issue.</div>`;
+                            return false;
+                        }
+                    }
+                    return false;
+                }
+
+                function confirmRetry(retailer, brand, banner, session_dir, imgContainerId, btnContainerId, step) {
+                    const btnContainer = document.getElementById(btnContainerId);
+                    const params = getEscapeParams(retailer, brand, banner, session_dir, imgContainerId, btnContainerId);
+                    const label = (step === 1) ? "Retry Helper (From 0)?" : "Retry Banners?";
+                    
+                    btnContainer.innerHTML = `
+                        <span style="font-size:12px; font-weight:bold; color:#d7ba7d; margin-right:4px;">${label}</span>
+                        <button class="btn-generate" style="background:#2ea043; padding: 6px 12px;" onclick="generateBanner(${params}, ${step})">Yes</button>
+                        <button class="btn-generate" style="background:#f14c4c; padding: 6px 12px;" onclick="cancelRetry(${params}, ${step})">No</button>
+                    `;
+                }
+
+                function cancelRetry(retailer, brand, banner, session_dir, imgContainerId, btnContainerId, step) {
+                    const btnContainer = document.getElementById(btnContainerId);
+                    const params = getEscapeParams(retailer, brand, banner, session_dir, imgContainerId, btnContainerId);
+                    const uniqueId = safeId(retailer + brand + banner);
+                    
+                    let bannerContainer = document.getElementById(`res-container-${btnContainerId}`);
+                    let hasStep2 = bannerContainer && bannerContainer.querySelector('.step2-item');
+
+                    if (hasStep2) {
+                        btnContainer.innerHTML = renderCompletedButtons(params, uniqueId);
+                    } else {
+                        btnContainer.innerHTML = `
+                            <button class="btn-generate" style="background:#2ea043" onclick="generateBanner(${params}, 2)">Generate AI Banner</button>
+                            <button class="btn-generate" style="background:var(--bg-light); color:#fff; border:1px solid var(--border);" onclick="confirmRetry(${params}, 1)">Retry Helper</button>
+                        `;
+                    }
+                }
+
+                async function generateBanner(retailer, brand, banner, session_dir, imgContainerId, btnContainerId, step) {
+                    const btnContainer = document.getElementById(btnContainerId);
+                    const imgContainer = document.getElementById(imgContainerId);
+                    const params = getEscapeParams(retailer, brand, banner, session_dir, imgContainerId, btnContainerId);
+                    const uniqueId = safeId(retailer + brand + banner);
+                    
+                    const openaiKey = document.getElementById('openai-key').value.trim();
+                    const falKey = document.getElementById('fal-key').value.trim();
+
+                    if (!openaiKey || !falKey) {
+                        alert("Please enter both OpenAI and Fal.ai (FLUX) API keys at the top of the page first.");
+                        if (step === 1) {
+                            btnContainer.innerHTML = `<button class="btn-generate" onclick="generateBanner(${params}, 1)">Generate Helper Image</button>`;
+                        }
+                        return;
+                    }
+                    
+                    if (step === 1) {
+                        btnContainer.innerHTML = `<button class="btn-generate" disabled>Generating Helper Image...</button>`;
+                        imgContainer.style.display = 'block';
+                        imgContainer.innerHTML = "<span class='loading-spinner'>Calling OpenAI API... this takes ~20s</span>";
+                    } else {
+                        btnContainer.innerHTML = `<button class="btn-generate" disabled>Expanding Banners with FLUX...</button>`;
+                        
+                        let bannerContainer = document.getElementById(`res-container-${btnContainerId}`);
+                        if (bannerContainer) {
+                            let oldItems = bannerContainer.querySelectorAll('.step2-item');
+                            oldItems.forEach(item => item.remove());
+                            
+                            let loadingDiv = document.createElement('div');
+                            loadingDiv.id = 'loading-step2-' + btnContainerId;
+                            loadingDiv.innerHTML = "<span class='loading-spinner' style='display:block; margin-top:15px;'>Blending with FLUX.1 Fill... this takes ~25s</span>";
+                            bannerContainer.appendChild(loadingDiv);
                         }
                     }
 
-                    completedCount++;
-                    updateUI();
+                    let formData = new FormData();
+                    formData.append('retailer', retailer);
+                    formData.append('brand', brand);
+                    formData.append('banner', banner);
+                    formData.append('session_dir', session_dir);
+                    formData.append('prompt', PROMPT_TEXT);
+                    formData.append('openai_key', openaiKey);
+                    formData.append('fal_key', falKey);
+                    formData.append('step', step);
 
-                    if (completedCount >= tasks.length && !isStopped) {
-                        document.getElementById('status-text').innerHTML = "<span style='color: var(--success);'>Complete! Check your folders.</span>";
-                        document.getElementById('stop-btn').style.display = 'none';
-                    } else if (currentIndex < tasks.length && !isStopped) {
-                        let baseDelay = Math.floor(Math.random() * (6000 - 3000 + 1)) + 3000;
-                        setTimeout(processNext, baseDelay);
+                    try {
+                        let res = await fetch('/generate_banner', { method: 'POST', body: formData });
+                        let result = await res.json();
+                        
+                        if (result.success) {
+                            let t = new Date().getTime();
+                            
+                            if (result.step === 1) {
+                                imgContainer.innerHTML = `
+                                    <div class="banner-results-container" id="res-container-${btnContainerId}">
+                                        <div class="banner-res-item">
+                                            <h5>1024 x 1024 (Helper Image)</h5>
+                                            <img src="/downloads/${result.images['1024x1024']}?t=${t}" style="max-height: 250px; object-fit: contain;">
+                                        </div>
+                                    </div>
+                                `;
+                                
+                                btnContainer.innerHTML = `
+                                    <button class="btn-generate" style="background:#2ea043" onclick="generateBanner(${params}, 2)">Generate AI Banner</button>
+                                    <button class="btn-generate" style="background:var(--bg-light); color:#fff; border:1px solid var(--border);" onclick="confirmRetry(${params}, 1)">Retry Helper</button>
+                                `;
+                            } 
+                            else if (result.step === 2) {
+                                let loadingDiv = document.getElementById('loading-step2-' + btnContainerId);
+                                if(loadingDiv) loadingDiv.remove();
+                                
+                                let bannerContainer = document.getElementById(`res-container-${btnContainerId}`);
+                                bannerContainer.innerHTML += `
+                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 10px 0;">
+                                    <div class="banner-res-item step2-item">
+                                        <h5>${result.res1_label} (FLUX Blended)</h5>
+                                        <img src="/downloads/${result.images['res1']}?t=${t}">
+                                    </div>
+                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 10px 0;">
+                                    <div class="banner-res-item step2-item">
+                                        <h5>${result.res1_label} (Crisp Original Center Overlaid)</h5>
+                                        <img src="/downloads/${result.images['res1_crisp']}?t=${t}">
+                                    </div>
+                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 10px 0;">
+                                    <div class="banner-res-item step2-item">
+                                        <h5>${result.res2_label} (FLUX Blended)</h5>
+                                        <img src="/downloads/${result.images['res2']}?t=${t}" style="max-height: 400px; object-fit: contain;">
+                                    </div>
+                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 10px 0;">
+                                    <div class="banner-res-item step2-item">
+                                        <h5>${result.res2_label} (Crisp Original Center Overlaid)</h5>
+                                        <img src="/downloads/${result.images['res2_crisp']}?t=${t}" style="max-height: 400px; object-fit: contain;">
+                                    </div>
+                                `;
+                                
+                                btnContainer.innerHTML = renderCompletedButtons(params, uniqueId);
+                            }
+                        } else {
+                            let errHtml = `<span class="error-text" style="display:block; margin-top:10px;">API Error: ${result.error}</span>`;
+                            
+                            if (step === 1) {
+                                imgContainer.innerHTML = errHtml;
+                                btnContainer.innerHTML = `<button class="btn-generate" style="background:#f14c4c" onclick="generateBanner(${params}, 1)">Try Helper Again</button>`;
+                            } else {
+                                let loadingDiv = document.getElementById('loading-step2-' + btnContainerId);
+                                if(loadingDiv) loadingDiv.remove();
+                                
+                                let bannerContainer = document.getElementById(`res-container-${btnContainerId}`);
+                                if(bannerContainer) bannerContainer.innerHTML += `<div class="step2-item">${errHtml}</div>`;
+                                
+                                btnContainer.innerHTML = `
+                                    <button class="btn-generate" style="background:#f14c4c" onclick="generateBanner(${params}, 2)">Try Banners Again</button>
+                                    <button class="btn-generate" style="background:var(--bg-light); color:#fff; border:1px solid var(--border);" onclick="confirmRetry(${params}, 1)">Retry Helper Instead</button>
+                                `;
+                            }
+                        }
+                    } catch (e) {
+                        if (step === 1) {
+                            imgContainer.innerHTML = `<span class="error-text" style="display:block; margin-top:10px;">Request failed to reach server.</span>`;
+                            btnContainer.innerHTML = `<button class="btn-generate" style="background:#f14c4c" onclick="generateBanner(${params}, 1)">Try Helper Again</button>`;
+                        } else {
+                            btnContainer.innerHTML = `<button class="btn-generate" style="background:#f14c4c" onclick="generateBanner(${params}, 2)">Try Banners Again</button>`;
+                        }
                     }
                 }
-
-                function updateUI() {
-                    if(isStopped) return;
-                    let percentage = (completedCount / tasks.length) * 100;
-                    document.getElementById('progress-fill').style.width = percentage + '%';
-                    if (completedCount < tasks.length) {
-                        document.getElementById('status-text').innerText = `Processed ${completedCount} of ${tasks.length}...`;
-                    }
-                }
-
-                window.onload = () => { setTimeout(startWorkers, 1500); };
             </script>
         {% endif %}
     </div>
@@ -429,8 +696,29 @@ SARCINĂ CRITICĂ PENTRU COMPUNERE: La final, desenează OBLIGATORIU un chenar d
 def sanitize_filename(name):
     if not name: return "Unknown"
     name = str(name).strip()
-    name = re.sub(r'[\\/*?:"<>|]', "", name)
+    name = re.sub(r'[\\/*?:"<>|\n\r\t]', "", name)
+    name = name.rstrip('. ')
     return name[:100]
+
+def format_offer_value(val):
+    if val is None:
+        return "—"
+    if isinstance(val, (int, float)):
+        if 0 < val <= 1:
+            pct = round(val * 100, 2)
+            return f"{int(pct)}%" if pct.is_integer() else f"{pct}%"
+        return str(val)
+    val_str = str(val).strip()
+    if not val_str:
+        return "—"
+    try:
+        f_val = float(val_str)
+        if 0 < f_val <= 1:
+            pct = round(f_val * 100, 2)
+            return f"{int(pct)}%" if pct.is_integer() else f"{pct}%"
+    except ValueError:
+        pass
+    return val_str
 
 def find_main_image_url(soup, base_url):
     main_area = soup.find('main') or soup.find(id=lambda x: x and 'main' in x.lower()) or soup.find(class_=lambda x: x and 'main' in x.lower()) or soup
@@ -454,6 +742,183 @@ def find_main_image_url(soup, base_url):
         return 'https:' + src if src.startswith('//') else src
     return None
 
+def img_to_data_uri(img, fmt="PNG"):
+    buf = io.BytesIO()
+    img.save(buf, format=fmt)
+    return f"data:image/{fmt.lower()};base64," + base64.b64encode(buf.getvalue()).decode('utf-8')
+
+def create_smooth_studio_canvas(img_resized, target_w, target_h, paste_x, paste_y):
+    new_w, new_h = img_resized.size
+    canvas = Image.new("RGB", (target_w, target_h))
+    
+    # 1. Left Wing
+    if paste_x > 0:
+        left_strip = img_resized.crop((0, 0, min(16, new_w), new_h))
+        left_stretched = left_strip.resize((paste_x, new_h), Image.Resampling.BILINEAR)
+        left_blurred = left_stretched.filter(ImageFilter.GaussianBlur(radius=2))
+        canvas.paste(left_blurred, (0, paste_y))
+        
+    # 2. Right Wing
+    right_pad = target_w - (paste_x + new_w)
+    if right_pad > 0:
+        right_strip = img_resized.crop((max(0, new_w - 16), 0, new_w, new_h))
+        right_stretched = right_strip.resize((right_pad, new_h), Image.Resampling.BILINEAR)
+        right_blurred = right_stretched.filter(ImageFilter.GaussianBlur(radius=2))
+        canvas.paste(right_blurred, (paste_x + new_w, paste_y))
+        
+    # 3. Top Wing
+    if paste_y > 0:
+        top_strip = img_resized.crop((0, 0, new_w, min(16, new_h)))
+        top_stretched = top_strip.resize((new_w, paste_y), Image.Resampling.BILINEAR)
+        top_blurred = top_stretched.filter(ImageFilter.GaussianBlur(radius=2))
+        canvas.paste(top_blurred, (paste_x, 0))
+        
+    # 4. Bottom Wing
+    bottom_pad = target_h - (paste_y + new_h)
+    if bottom_pad > 0:
+        bottom_strip = img_resized.crop((0, max(0, new_h - 16), new_w, new_h))
+        bottom_stretched = bottom_strip.resize((new_w, bottom_pad), Image.Resampling.BILINEAR)
+        bottom_blurred = bottom_stretched.filter(ImageFilter.GaussianBlur(radius=2))
+        canvas.paste(bottom_blurred, (paste_x, paste_y + new_h))
+        
+    # 5. Crisp original image
+    canvas.paste(img_resized, (paste_x, paste_y))
+    return canvas
+
+def generate_universal_wave_mask(target_w, target_h, paste_x, paste_y, new_w, new_h, max_offset=32, frequency=4):
+    mask = Image.new("L", (target_w, target_h), 255)
+    
+    is_horizontal = (paste_x > 0 or (target_w - (paste_x + new_w)) > 0)
+    is_vertical = (paste_y > 0 or (target_h - (paste_y + new_h)) > 0)
+    
+    if not is_horizontal and not is_vertical:
+        return Image.new("L", (target_w, target_h), 0)
+
+    if is_horizontal and not is_vertical:
+        left_points = []
+        for y_rel in range(new_h + 1):
+            y_abs = paste_y + y_rel
+            wave = 0.5 * (1 - math.cos(2 * math.pi * frequency * y_rel / new_h)) if new_h > 0 else 0
+            offset = min(max_offset * wave, new_w // 4)
+            left_points.append((paste_x + offset, y_abs))
+            
+        right_points = []
+        for y_rel in range(new_h, -1, -1):
+            y_abs = paste_y + y_rel
+            wave = 0.5 * (1 - math.cos(2 * math.pi * frequency * y_rel / new_h)) if new_h > 0 else 0
+            offset = min(max_offset * wave, new_w // 4)
+            right_points.append((paste_x + new_w - offset, y_abs))
+            
+        polygon = left_points + right_points
+
+    elif is_vertical and not is_horizontal:
+        top_points = []
+        for x_rel in range(new_w + 1):
+            x_abs = paste_x + x_rel
+            wave = 0.5 * (1 - math.cos(2 * math.pi * frequency * x_rel / new_w)) if new_w > 0 else 0
+            offset = min(max_offset * wave, new_h // 4)
+            top_points.append((x_abs, paste_y + offset))
+            
+        bottom_points = []
+        for x_rel in range(new_w, -1, -1):
+            x_abs = paste_x + x_rel
+            wave = 0.5 * (1 - math.cos(2 * math.pi * frequency * x_rel / new_w)) if new_w > 0 else 0
+            offset = min(max_offset * wave, new_h // 4)
+            bottom_points.append((x_abs, paste_y + new_h - offset))
+            
+        polygon = top_points + bottom_points
+
+    else:
+        top_points = []
+        for x_rel in range(new_w + 1):
+            wave = 0.5 * (1 - math.cos(2 * math.pi * frequency * x_rel / new_w)) if new_w > 0 else 0
+            offset_y = min(max_offset * wave, new_h // 4)
+            top_points.append((paste_x + x_rel, paste_y + offset_y))
+            
+        right_points = []
+        for y_rel in range(new_h + 1):
+            wave = 0.5 * (1 - math.cos(2 * math.pi * frequency * y_rel / new_h)) if new_h > 0 else 0
+            offset_x = min(max_offset * wave, new_w // 4)
+            right_points.append((paste_x + new_w - offset_x, paste_y + y_rel))
+            
+        bottom_points = []
+        for x_rel in range(new_w, -1, -1):
+            wave = 0.5 * (1 - math.cos(2 * math.pi * frequency * x_rel / new_w)) if new_w > 0 else 0
+            offset_y = min(max_offset * wave, new_h // 4)
+            bottom_points.append((paste_x + x_rel, paste_y + new_h - offset_y))
+            
+        left_points = []
+        for y_rel in range(new_h, -1, -1):
+            wave = 0.5 * (1 - math.cos(2 * math.pi * frequency * y_rel / new_h)) if new_h > 0 else 0
+            offset_x = min(max_offset * wave, new_w // 4)
+            left_points.append((paste_x + offset_x, paste_y + y_rel))
+            
+        polygon = top_points + right_points + bottom_points + left_points
+
+    draw = ImageDraw.Draw(mask)
+    draw.polygon(polygon, fill=0)
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=2))
+    return mask
+
+def run_flux_fill(img_base, target_w, target_h, fal_key, prompt):
+    scale_ratio = min(target_w / img_base.width, target_h / img_base.height)
+    new_w = int(img_base.width * scale_ratio)
+    new_h = int(img_base.height * scale_ratio)
+    img_resized = img_base.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    
+    paste_x = (target_w - new_w) // 2
+    paste_y = (target_h - new_h) // 2
+    
+    canvas = create_smooth_studio_canvas(img_resized, target_w, target_h, paste_x, paste_y)
+    mask = generate_universal_wave_mask(target_w, target_h, paste_x, paste_y, new_w, new_h, max_offset=32, frequency=4)
+    
+    auth_header = fal_key.strip()
+    if not auth_header.startswith("Key ") and not auth_header.startswith("Bearer "):
+        auth_header = f"Key {auth_header}"
+
+    headers = {
+        "Authorization": auth_header,
+        "Content-Type": "application/json"
+    }
+
+    payload = {
+        "image_url": img_to_data_uri(canvas, "PNG"),
+        "mask_url": img_to_data_uri(mask, "PNG"),
+        "prompt": prompt,
+        "guidance_scale": 2.5,
+        "output_format": "png"
+    }
+
+    response = requests.post(
+        "https://fal.run/fal-ai/flux-pro/v1/fill",
+        headers=headers,
+        json=payload,
+        timeout=120
+    )
+    
+    if response.status_code != 200:
+        raise Exception(f"Fal.ai HTTP {response.status_code}: {response.text}")
+    
+    res_data = response.json()
+    if "images" not in res_data or len(res_data["images"]) == 0:
+        raise Exception(f"Unexpected Fal.ai response structure: {res_data}")
+
+    result_url = res_data["images"][0]["url"]
+    
+    if result_url.startswith("data:"):
+        header, encoded = result_url.split(",", 1)
+        img_bytes = base64.b64decode(encoded)
+    else:
+        img_resp = requests.get(result_url, timeout=30)
+        img_bytes = img_resp.content
+
+    ai_generated_img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    if ai_generated_img.size != (target_w, target_h):
+        ai_generated_img = ai_generated_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+    blended_final = Image.composite(ai_generated_img, canvas, mask)
+    return canvas, blended_final
+
 @app.route('/', methods=['GET', 'POST'])
 def index():
     error_msg = None
@@ -470,23 +935,31 @@ def index():
                     ws = wb.active
                     session_dir = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
                     
-                    current_retailer = "Unknown_Retailer"
-                    current_brand = "Unknown_Brand"
+                    current_retailer = "UNKNOWN_RETAILER"
+                    current_brand = "UNKNOWN_BRAND"
                     current_banner_folder = "1. Unknown_Banner"
+                    current_offer_type = "—"
+                    current_period = "—"
+                    current_headline = "—"
+                    current_comments = "—"
                     box_counter = 0
                     
-                    # Read columns up to H (index 8)
-                    for row in ws.iter_rows(min_col=1, max_col=8):
-                        cell_retailer = row[1] # Column B
-                        cell_brand = row[2]    # Column C
-                        cell_banner = row[3]   # Column D
-                        cell_link = row[7]     # Column H
+                    # Extended up to column 9 (Column I)
+                    for row in ws.iter_rows(min_col=1, max_col=9):
+                        cell_retailer = row[1]
+                        cell_brand = row[2]
+                        cell_banner = row[3]
+                        cell_offer = row[4]      # Column E: Offer Type
+                        cell_period = row[5]     # Column F: Campaign Period
+                        cell_headline = row[6]   # Column G: Headline
+                        cell_link = row[7]       # Column H: Product Links
+                        cell_comments = row[8]   # Column I: Other Comments
                         
                         if cell_retailer and cell_retailer.value and str(cell_retailer.value).strip():
-                            current_retailer = sanitize_filename(str(cell_retailer.value).strip())
+                            current_retailer = sanitize_filename(str(cell_retailer.value).strip().upper())
                             
                         if cell_brand and cell_brand.value and str(cell_brand.value).strip():
-                            current_brand = sanitize_filename(str(cell_brand.value).strip())
+                            current_brand = sanitize_filename(str(cell_brand.value).strip().upper())
                             
                         if cell_banner and cell_banner.value and str(cell_banner.value).strip():
                             box_counter += 1
@@ -496,15 +969,36 @@ def index():
                                 parts = raw_banner.split(':', 1)
                                 if len(parts[0]) < 60: raw_banner = parts[0]
                             current_banner_folder = f"{box_counter}. {sanitize_filename(raw_banner.strip())}"
+                            current_offer_type = "—"
+                            current_period = "—"
+                            current_headline = "—"
+                            current_comments = "—"
+
+                        # Column E (Offer Type)
+                        if cell_offer and cell_offer.value is not None:
+                            current_offer_type = format_offer_value(cell_offer.value)
+
+                        # Column F (Period)
+                        if cell_period and cell_period.value:
+                            if isinstance(cell_period.value, (datetime, date)):
+                                current_period = cell_period.value.strftime("%d/%m/%y")
+                            else:
+                                current_period = str(cell_period.value).strip()
+
+                        # Column G (Headline)
+                        if cell_headline and cell_headline.value and str(cell_headline.value).strip():
+                            current_headline = str(cell_headline.value).strip()
+
+                        # Column I (Other Comments)
+                        if cell_comments and cell_comments.value and str(cell_comments.value).strip():
+                            current_comments = str(cell_comments.value).strip()
                             
                         urls = []
-                        # Look for embedded hyperlink first
                         if cell_link and cell_link.hyperlink and cell_link.hyperlink.target:
                             target = str(cell_link.hyperlink.target).strip()
                             if target.startswith('http'): 
                                 urls.append(target)
                         
-                        # Look for raw text strings (split by any whitespace or newline to get ALL links in the cell)
                         if cell_link and cell_link.value:
                             val = str(cell_link.value)
                             for chunk in val.split():
@@ -518,7 +1012,11 @@ def index():
                                 'retailer': current_retailer, 
                                 'brand': current_brand, 
                                 'banner': current_banner_folder, 
-                                'session_dir': session_dir
+                                'session_dir': session_dir,
+                                'offer_type': current_offer_type,
+                                'period': current_period,
+                                'headline': current_headline,
+                                'comments': current_comments
                             })
                             
                     if not tasks: error_msg = "No valid links found in Column H."
@@ -553,8 +1051,9 @@ def download_single():
             return jsonify({"success": False, "error": "Rate Limited!"})
         elif response.status_code in [403, 401]: 
             return jsonify({"success": False, "error": "Bot Blocked (403)."})
-    except: 
-        return jsonify({"success": False, "error": "Connection refused."})
+    except Exception as e: 
+        print(f"Connection Error for {url}: {str(e)}")
+        return jsonify({"success": False, "error": "Connection refused / Timeout."})
 
     soup = BeautifulSoup(response.text, 'html.parser')
     img_url = find_main_image_url(soup, url)
@@ -588,242 +1087,150 @@ def download_single():
             f.write(img_response.content)
             
         return jsonify({"success": True, "image_path": f"{session_dir}/{retailer}/{brand}/{banner}/{filename}"})
-    except: 
-        return jsonify({"success": False, "error": "Failed to save file."})
+    except Exception as e: 
+        print(f"Download/Save Error for {url}: {str(e)}")
+        return jsonify({"success": False, "error": f"Save Error: {str(e)[:50]}"})
 
 @app.route('/generate_banner', methods=['POST'])
 def generate_banner():
     api_key = request.form.get('openai_key')
-    stability_key = request.form.get('stability_key')
+    fal_key = request.form.get('fal_key')
     
     retailer = request.form.get('retailer')
     brand = request.form.get('brand')
     banner = request.form.get('banner')
     session_dir = request.form.get('session_dir')
     prompt = request.form.get('prompt')
+    step = int(request.form.get('step', 1))
 
-    if not api_key: 
-        return jsonify({"success": False, "error": "OpenAI API Key is missing. Please enter it at the top of the page."})
-    
-    if not stability_key: 
-        return jsonify({"success": False, "error": "Stability AI API Key is missing. Please enter it at the top of the page."})
+    if not api_key: return jsonify({"success": False, "error": "OpenAI API Key is missing."})
+    if not fal_key: return jsonify({"success": False, "error": "Fal.ai (FLUX) API Key is missing."})
 
-    try:
-        from openai import OpenAI
-        client = OpenAI(api_key=api_key)
-        
-        target_dir = os.path.join(BASE_DIR, session_dir, retailer, brand, banner)
-        os.makedirs(target_dir, exist_ok=True)
-        
-        # Include extra formats like .webp and .avif just in case the server saved them
-        product_files = [f for f in os.listdir(target_dir) if f.startswith("product_") and f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.avif', '.heic'))]
-        if not product_files:
-            return jsonify({"success": False, "error": "No product images found to use as reference."})
+    target_dir = os.path.join(BASE_DIR, session_dir, retailer, brand, banner)
+    os.makedirs(target_dir, exist_ok=True)
+    base_path = f"{session_dir}/{retailer}/{brand}/{banner}"
 
-        # ==========================================
-        # STEP 1: GENERATE ORIGINAL 1024x1024
-        # ==========================================
-        ref_img = Image.new('RGBA', (1024, 1024), (255, 255, 255, 0))
-        
-        # Dynamically scale thumbnail size and spacing based on up to 6 products
-        max_items = len(product_files)
-        if max_items > 6: 
-            max_items = 6
+    if step == 1:
+        try:
+            from openai import OpenAI
+            client = OpenAI(api_key=api_key)
             
-        spacing = 1024 // max_items
-        thumb_size = min(240, spacing - 10)
-        
-        for i, p_file in enumerate(product_files[:6]):
-            p = Image.open(os.path.join(target_dir, p_file)).convert("RGBA")
-            p.thumbnail((thumb_size, thumb_size))
-            x_pos = (i * spacing) + (spacing // 2) - (p.width // 2)
-            y_pos = 512 - (p.height // 2)
-            ref_img.paste(p, (x_pos, y_pos))
-            
-        ref_path = os.path.join(target_dir, "api_context_reference.png")
-        ref_img.save(ref_path, format="PNG")
+            product_files = [f for f in os.listdir(target_dir) if f.startswith("product_") and f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.avif', '.heic'))]
+            if not product_files:
+                return jsonify({"success": False, "error": "No product images found to use as reference."})
 
-        response = client.images.edit(
-            model="gpt-image-2", 
-            image=open(ref_path, "rb"),
-            prompt=prompt,
-            n=1,
-            size="1024x1024"
-        )
-        
-        img_1024 = Image.open(io.BytesIO(base64.b64decode(response.data[0].b64_json))).convert("RGB")
-        file_1024 = "Banner_1024x1024.png"
-        img_1024.save(os.path.join(target_dir, file_1024))
-        
-        # ==========================================
-        # STEP 2: DYNAMIC CROP INSIDE THE RECTANGLE
-        # ==========================================
-        width, height = img_1024.size
-        pixels = img_1024.load()
-        min_x, max_x = width, 0
-        min_y, max_y = height, 0
-        
-        for y in range(height):
-            for x in range(width):
-                r, g, b = pixels[x, y]
-                # Neon Green condition
-                if g > 150 and r < 100 and b < 100:
-                    if x < min_x: min_x = x
-                    if x > max_x: max_x = x
-                    if y < min_y: min_y = y
-                    if y > max_y: max_y = y
-                    
-        if min_x < max_x and min_y < max_y and (max_y - min_y) > 50:
-            crop_left = max(0, min_x + 6)
-            crop_right = min(width, max_x - 6)
-            crop_top = max(0, min_y + 6)
-            crop_bottom = min(height, max_y - 6)
-        else:
-            bbox = ref_img.getbbox()
-            if bbox:
-                crop_left, crop_top, crop_right, crop_bottom = bbox
-            else:
-                crop_left, crop_top, crop_right, crop_bottom = 0, 0, 1024, 1024
+            image_files = []
+            for i, p_file in enumerate(product_files[:16]):
+                p_path = os.path.join(target_dir, p_file)
+                p = Image.open(p_path)
                 
-        img_cropped = img_1024.crop((crop_left, crop_top, crop_right, crop_bottom))
-        file_cropped = "Banner_Cropped.png"
-        img_cropped.save(os.path.join(target_dir, file_cropped))
+                if p.mode not in ('RGB', 'RGBA'):
+                    p = p.convert('RGBA')
+                
+                ref_path = os.path.join(target_dir, f"api_context_reference_{i}.png")
+                p.save(ref_path, format="PNG")
+                
+                image_files.append(open(ref_path, "rb"))
 
-        # ==========================================
-        # STEP 3: PREPARE BASE IMAGE FOR 1300x300
-        # ==========================================
-        new_w = int(img_cropped.width * (300 / img_cropped.height))
-        img_300 = img_cropped.resize((new_w, 300), Image.Resampling.LANCZOS)
-        
-        file_1300_before = "Banner_1300x300_Before_AI.png"
-        file_1300_after = "Banner_1300x300_After_AI.png"
-
-        if new_w >= 1300:
-            left = (new_w - 1300) // 2
-            final_1300 = img_300.crop((left, 0, left + 1300, 300))
-            final_1300.save(os.path.join(target_dir, file_1300_before))
-            final_1300.save(os.path.join(target_dir, file_1300_after))
-            skip_ai_1300 = True
-        else:
-            skip_ai_1300 = False
-            paste_x = (1300 - new_w) // 2
-            right_pad = 1300 - new_w - paste_x
-
-            before_1300 = Image.new("RGB", (1300, 300), (255, 255, 255))
-            before_1300.paste(img_300, (paste_x, 0))
-            before_1300.save(os.path.join(target_dir, file_1300_before))
-
-            outpaint_input_path = os.path.join(target_dir, "outpaint_input.png")
-            img_300.save(outpaint_input_path, format="PNG")
-
-        stability_prompt = "seamless background continuation, exact same colors, soft studio gradient, clean empty background, professional photography"
-
-        # ==========================================
-        # STEP 4: STABILITY AI NATIVE OUTPAINTING (1300x300)
-        # ==========================================
-        if not skip_ai_1300:
-            response = requests.post(
-                "https://api.stability.ai/v2beta/stable-image/edit/outpaint",
-                headers={
-                    "authorization": f"Bearer {stability_key}",
-                    "accept": "image/*"
-                },
-                files={
-                    "image": open(outpaint_input_path, "rb")
-                },
-                data={
-                    "left": paste_x,
-                    "right": right_pad,
-                    "prompt": stability_prompt,
-                    "output_format": "png"
-                },
-                timeout=60
+            response = client.images.edit(
+                model="gpt-image-2", 
+                image=image_files,
+                prompt=prompt,
+                n=1,
+                size="1024x1024"
             )
             
-            os.remove(outpaint_input_path)
+            img_1024 = Image.open(io.BytesIO(base64.b64decode(response.data[0].b64_json))).convert("RGB")
+            file_1024 = "Banner_1024x1024.png"
+            img_1024.save(os.path.join(target_dir, file_1024))
             
-            if response.status_code == 200:
-                result_img = Image.open(io.BytesIO(response.content))
-                if result_img.size != (1300, 300):
-                    result_img = result_img.resize((1300, 300), Image.Resampling.LANCZOS)
-                result_img.save(os.path.join(target_dir, file_1300_after))
+            return jsonify({
+                "success": True, 
+                "step": 1,
+                "images": {"1024x1024": f"{base_path}/{file_1024}"}
+            })
+        except Exception as e:
+            return jsonify({"success": False, "error": str(e)})
+
+    elif step == 2:
+        try:
+            file_1024 = "Banner_1024x1024.png"
+            img_1024_path = os.path.join(target_dir, file_1024)
+            if not os.path.exists(img_1024_path):
+                return jsonify({"success": False, "error": "Helper image missing. Please try Step 1 again."})
+
+            img_1024 = Image.open(img_1024_path).convert("RGB")
+
+            retailer_clean = retailer.replace(" ", "").upper()
+            if "DR.MAX" in retailer_clean:
+                res1_w, res1_h = 2280, 660
+                res2_w, res2_h = 1080, 990
             else:
-                try:
-                    err_info = response.json()
-                except:
-                    err_info = response.text
-                return jsonify({"success": False, "error": f"Stability AI Error (1300x300): {err_info}"})
+                res1_w, res1_h = 1300, 300
+                res2_w, res2_h = 418, 567
 
+            flux_prompt = (
+                "solid empty blank studio wall, smooth empty studio floor, clean continuous gradient backdrop, "
+                "soft studio lighting, uniform empty copy space for text, seamless minimal background, ultra high resolution"
+            )
 
-        # ==========================================
-        # STEP 5: 418x567 IMAGE GENERATION
-        # ==========================================
-        ratio_418 = min(418 / img_cropped.width, 418 / img_cropped.height)
-        new_w_418 = int(img_cropped.width * ratio_418)
-        new_h_418 = int(img_cropped.height * ratio_418)
-        
-        img_418_base = img_cropped.resize((new_w_418, new_h_418), Image.Resampling.LANCZOS)
-        
-        pad_down = 0
-        pad_up = 567 - new_h_418
-        pad_left = (418 - new_w_418) // 2
-        pad_right = 418 - new_w_418 - pad_left
-        
-        outpaint_input_418_path = os.path.join(target_dir, "outpaint_input_418.png")
-        img_418_base.save(outpaint_input_418_path, format="PNG")
-        
-        data_418 = {
-            "prompt": stability_prompt,
-            "output_format": "png"
-        }
-        if pad_left > 0: data_418["left"] = pad_left
-        if pad_right > 0: data_418["right"] = pad_right
-        if pad_up > 0: data_418["up"] = pad_up
-        if pad_down > 0: data_418["down"] = pad_down
-        
-        response_418 = requests.post(
-            "https://api.stability.ai/v2beta/stable-image/edit/outpaint",
-            headers={
-                "authorization": f"Bearer {stability_key}",
-                "accept": "image/*"
-            },
-            files={
-                "image": open(outpaint_input_418_path, "rb")
-            },
-            data=data_418,
-            timeout=60
-        )
-        
-        os.remove(outpaint_input_418_path)
-        file_418x567 = "Banner_418x567.png"
-        
-        if response_418.status_code == 200:
-            result_img_418 = Image.open(io.BytesIO(response_418.content))
+            # --- BANNER 1 (1300x300 or 2280x660) ---
+            canvas1, final_res1 = run_flux_fill(img_1024, res1_w, res1_h, fal_key, flux_prompt)
             
-            if result_img_418.size != (418, 567):
-                result_img_418 = result_img_418.resize((418, 567), Image.Resampling.LANCZOS)
-                
-            result_img_418.save(os.path.join(target_dir, file_418x567))
-        else:
-            try:
-                err_info = response_418.json()
-            except:
-                err_info = response_418.text
-            return jsonify({"success": False, "error": f"Stability AI Error (418x567): {err_info}"})
+            file_res1_before = f"Banner_{res1_w}x{res1_h}_Before_AI.png"
+            file_res1_after = f"Banner_{res1_w}x{res1_h}_After_AI.png"
+            file_res1_crisp = f"Banner_{res1_w}x{res1_h}_CrispCenter.png"
+            
+            canvas1.save(os.path.join(target_dir, file_res1_before))
+            final_res1.save(os.path.join(target_dir, file_res1_after))
 
-        base_path = f"{session_dir}/{retailer}/{brand}/{banner}"
-        
-        return jsonify({
-            "success": True, 
-            "images": {
-                "1024x1024": f"{base_path}/{file_1024}",
-                "1300x300": f"{base_path}/{file_1300_after}",
-                "418x567": f"{base_path}/{file_418x567}"
-            }
-        })
-        
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)})
+            scale_ratio1 = min(res1_w / img_1024.width, res1_h / img_1024.height)
+            new_w1 = int(img_1024.width * scale_ratio1)
+            new_h1 = int(img_1024.height * scale_ratio1)
+            img_res1_crisp = img_1024.resize((new_w1, new_h1), Image.Resampling.LANCZOS)
+            paste_x1 = (res1_w - new_w1) // 2
+            paste_y1 = (res1_h - new_h1) // 2
+
+            final_res1_crisp = final_res1.copy()
+            final_res1_crisp.paste(img_res1_crisp, (paste_x1, paste_y1))
+            final_res1_crisp.save(os.path.join(target_dir, file_res1_crisp))
+
+            # --- BANNER 2 (418x567 or 1080x990) ---
+            canvas2, final_res2 = run_flux_fill(img_1024, res2_w, res2_h, fal_key, flux_prompt)
+            
+            file_res2_before = f"Banner_{res2_w}x{res2_h}_Before_AI.png"
+            file_res2_after = f"Banner_{res2_w}x{res2_h}_After_AI.png"
+            file_res2_crisp = f"Banner_{res2_w}x{res2_h}_CrispCenter.png"
+            
+            canvas2.save(os.path.join(target_dir, file_res2_before))
+            final_res2.save(os.path.join(target_dir, file_res2_after))
+
+            scale_ratio2 = min(res2_w / img_1024.width, res2_h / img_1024.height)
+            new_w2 = int(img_1024.width * scale_ratio2)
+            new_h2 = int(img_1024.height * scale_ratio2)
+            img_res2_crisp = img_1024.resize((new_w2, new_h2), Image.Resampling.LANCZOS)
+            paste_x2 = (res2_w - new_w2) // 2
+            paste_y2 = (res2_h - new_h2) // 2
+
+            final_res2_crisp = final_res2.copy()
+            final_res2_crisp.paste(img_res2_crisp, (paste_x2, paste_y2))
+            final_res2_crisp.save(os.path.join(target_dir, file_res2_crisp))
+
+            return jsonify({
+                "success": True, 
+                "step": 2,
+                "res1_label": f"{res1_w} x {res1_h}",
+                "res2_label": f"{res2_w} x {res2_h}",
+                "images": {
+                    "res1": f"{base_path}/{file_res1_after}",
+                    "res1_crisp": f"{base_path}/{file_res1_crisp}",
+                    "res2": f"{base_path}/{file_res2_after}",
+                    "res2_crisp": f"{base_path}/{file_res2_crisp}"
+                }
+            })
+            
+        except Exception as e:
+            return jsonify({"success": False, "error": str(e)})
 
 @app.route('/downloads/<path:filepath>')
 def serve_image(filepath):
