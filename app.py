@@ -580,7 +580,7 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                     if (step === 1) {
                         btnContainer.innerHTML = `<button class="btn-generate" disabled>Generating Helper Image...</button>`;
                         imgContainer.style.display = 'block';
-                        imgContainer.innerHTML = "<span class='loading-spinner'>Calling OpenAI API... this takes ~20s</span>";
+                        imgContainer.innerHTML = "<span class='loading-spinner'>Calling OpenAI API... this takes ~20-30s</span>";
                     } else {
                         btnContainer.innerHTML = `<button class="btn-generate" disabled>Expanding Banners with FLUX...</button>`;
                         
@@ -614,12 +614,29 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                             let t = new Date().getTime();
                             
                             if (result.step === 1) {
+                                let bboxBlock = '';
+                                if (result.images['1024x1024_bbox']) {
+                                    bboxBlock = `
+                                        <div class="banner-res-item">
+                                            <h5>1024 x 1024 (Item Bounding Box)</h5>
+                                            <img src="/downloads/${result.images['1024x1024_bbox']}?t=${t}" style="max-height: 250px; object-fit: contain;">
+                                        </div>
+                                    `;
+                                } else if (result.bbox_error) {
+                                    bboxBlock = `
+                                        <div class="banner-res-item">
+                                            <h5>Item Bounding Box</h5>
+                                            <span class="error-text" style="font-size:12px;">Detection failed: ${result.bbox_error}</span>
+                                        </div>
+                                    `;
+                                }
                                 imgContainer.innerHTML = `
                                     <div class="banner-results-container" id="res-container-${btnContainerId}">
                                         <div class="banner-res-item">
                                             <h5>1024 x 1024 (Helper Image)</h5>
                                             <img src="/downloads/${result.images['1024x1024']}?t=${t}" style="max-height: 250px; object-fit: contain;">
                                         </div>
+                                        ${bboxBlock}
                                     </div>
                                 `;
                                 
@@ -860,6 +877,194 @@ def generate_universal_wave_mask(target_w, target_h, paste_x, paste_y, new_w, ne
     mask = mask.filter(ImageFilter.GaussianBlur(radius=2))
     return mask
 
+# --- Dedicated object-detection model for item bounding boxes ---
+_object_detector = None
+_object_detector_lock = threading.Lock()
+
+PRODUCT_DETECTION_LABELS = [
+    "bottle", "cosmetic bottle", "skincare bottle", "spray bottle",
+    "pump bottle", "jar", "cream jar", "tube", "box", "product packaging"
+]
+
+PROP_DETECTION_LABELS = [
+    "flower", "petal", "leaf", "plant", "foam", "bubbles", "soap suds",
+    "plate", "dish", "stand", "pedestal", "stone", "rock", "candle",
+    "ribbon", "decoration", "fruit", "ice cube", "shadow", "reflection"
+]
+
+def _select_torch_device():
+    import torch
+    
+    # 1. DirectML (AMD/Intel on Windows via torch_directml)
+    try:
+        import torch_directml
+        if torch_directml.is_available():
+            return torch_directml.device()
+    except ImportError:
+        pass
+        
+    # 2. CUDA (NVIDIA on Windows/Linux)
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+        
+    # 3. MPS (Apple Silicon Mac)
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        return torch.device("mps")
+
+    raise Exception(
+        "GPU requested, but PyTorch cannot find a compatible backend. "
+        "Since you have an AMD GPU, please run: "
+        "'pip install torch-directml' to enable AMD acceleration."
+    )
+
+def get_object_detector():
+    global _object_detector
+    if _object_detector is None:
+        with _object_detector_lock:
+            if _object_detector is None:
+                import torch
+                device = _select_torch_device()
+                print(f"[object-detector] loading OWLv2 explicitly on GPU device: {device}")
+                model_name = "google/owlv2-base-patch16-ensemble"
+                
+                try:
+                    # Safest approach for newer transformers versions
+                    from transformers import AutoProcessor, AutoModelForZeroShotObjectDetection
+                    processor = AutoProcessor.from_pretrained(model_name)
+                    model = AutoModelForZeroShotObjectDetection.from_pretrained(model_name)
+                except Exception as e:
+                    print(f"[object-detector] AutoProcessor failed ({e}), falling back to explicit import...")
+                    from transformers import Owlv2Processor, Owlv2ForObjectDetection
+                    processor = Owlv2Processor.from_pretrained(model_name)
+                    model = Owlv2ForObjectDetection.from_pretrained(model_name)
+                    
+                model.to(device)
+                model.eval()
+                _object_detector = {"model": model, "processor": processor, "device": device}
+    return _object_detector
+
+def _box_tuple(pred):
+    b = pred["box"]
+    return (b["xmin"], b["ymin"], b["xmax"], b["ymax"])
+
+def _box_area(box):
+    x_min, y_min, x_max, y_max = box
+    return max(0, x_max - x_min) * max(0, y_max - y_min)
+
+def _iou(box_a, box_b):
+    ax1, ay1, ax2, ay2 = box_a
+    bx1, by1, bx2, by2 = box_b
+    inter_x1, inter_y1 = max(ax1, bx1), max(ay1, by1)
+    inter_x2, inter_y2 = min(ax2, bx2), min(ay2, by2)
+    inter_area = max(0, inter_x2 - inter_x1) * max(0, inter_y2 - inter_y1)
+    if inter_area == 0:
+        return 0.0
+    union_area = _box_area(box_a) + _box_area(box_b) - inter_area
+    return inter_area / union_area if union_area > 0 else 0.0
+
+def _run_object_detector(img_rgb):
+    """Runs OWLv2 directly on GPU."""
+    import torch
+    detector = get_object_detector()
+    model = detector["model"]
+    processor = detector["processor"]
+    device = detector["device"]
+
+    all_labels = PRODUCT_DETECTION_LABELS + PROP_DETECTION_LABELS
+
+    inputs = processor(text=[all_labels], images=img_rgb, return_tensors="pt")
+    inputs = {k: v.to(device) for k, v in inputs.items()}
+
+    with torch.no_grad():
+        outputs = model(**inputs)
+
+    target_sizes = torch.tensor([img_rgb.size[::-1]], device=device)
+    
+    # Safely grab the post_processing logic regardless of transformers version
+    if hasattr(processor, 'post_process_object_detection'):
+        post_process_fn = processor.post_process_object_detection
+    elif hasattr(processor, 'image_processor') and hasattr(processor.image_processor, 'post_process_object_detection'):
+        post_process_fn = processor.image_processor.post_process_object_detection
+    else:
+        post_process_fn = getattr(processor, 'post_process_grounded_object_detection', 
+                                  getattr(processor.image_processor, 'post_process_grounded_object_detection', None))
+
+    results = post_process_fn(
+        outputs=outputs, target_sizes=target_sizes, threshold=0.05
+    )[0]
+
+    predictions = []
+    # Using .cpu() strictly to get simple floats back for python bounding boxes
+    for box, score, label_idx in zip(results["boxes"], results["scores"], results["labels"]):
+        box_vals = [float(v) for v in box.detach().cpu().tolist()]
+        predictions.append({
+            "label": all_labels[int(label_idx)],
+            "score": float(score.detach().cpu()),
+            "box": {"xmin": box_vals[0], "ymin": box_vals[1], "xmax": box_vals[2], "ymax": box_vals[3]}
+        })
+    return predictions
+
+def detect_item_bbox(img, score_threshold=0.15, prop_overlap_iou=0.3, min_area_ratio=0.2):
+    predictions = _run_object_detector(img.convert("RGB"))
+    if not predictions:
+        raise Exception("No item detected in the image.")
+
+    product_labels = set(PRODUCT_DETECTION_LABELS)
+    prop_labels = set(PROP_DETECTION_LABELS)
+
+    product_dets = [p for p in predictions if p["label"] in product_labels and p["score"] >= score_threshold]
+    prop_dets = [p for p in predictions if p["label"] in prop_labels]
+
+    if not product_dets:
+        fallback = [p for p in predictions if p["label"] in product_labels]
+        if not fallback:
+            raise Exception("No product-like item detected in the image.")
+        product_dets = [max(fallback, key=lambda p: p["score"])]
+
+    # Step 2: suppress product detections better explained by a prop label.
+    filtered = []
+    for p in product_dets:
+        p_box = _box_tuple(p)
+        explained_by_prop = any(
+            prop["score"] >= p["score"] and _iou(p_box, _box_tuple(prop)) >= prop_overlap_iou
+            for prop in prop_dets
+        )
+        if not explained_by_prop:
+            filtered.append(p)
+    if not filtered:
+        filtered = product_dets  # never filter down to nothing
+
+    # Step 3: drop stray boxes much smaller than the largest surviving one.
+    max_area = max(_box_area(_box_tuple(p)) for p in filtered)
+    main_dets = [p for p in filtered if _box_area(_box_tuple(p)) >= min_area_ratio * max_area]
+
+    x_min = min(p["box"]["xmin"] for p in main_dets)
+    y_min = min(p["box"]["ymin"] for p in main_dets)
+    x_max = max(p["box"]["xmax"] for p in main_dets)
+    y_max = max(p["box"]["ymax"] for p in main_dets)
+
+    x_min = max(0, int(x_min))
+    y_min = max(0, int(y_min))
+    x_max = min(img.width, int(x_max))
+    y_max = min(img.height, int(y_max))
+
+    if x_max <= x_min or y_max <= y_min:
+        raise Exception("Detector returned an invalid bounding box.")
+
+    return (x_min, y_min, x_max, y_max)
+
+def draw_bbox_on_image(img, bbox, color=(255, 40, 40), width=6):
+    img_copy = img.convert("RGB").copy()
+    draw = ImageDraw.Draw(img_copy)
+    x_min, y_min, x_max, y_max = bbox
+    half = width // 2
+    x_min = max(half, x_min)
+    y_min = max(half, y_min)
+    x_max = min(img_copy.width - half - 1, x_max)
+    y_max = min(img_copy.height - half - 1, y_max)
+    draw.rectangle([x_min, y_min, x_max, y_max], outline=color, width=width)
+    return img_copy
+
 def run_flux_fill(img_base, target_w, target_h, fal_key, prompt):
     scale_ratio = min(target_w / img_base.width, target_h / img_base.height)
     new_w = int(img_base.width * scale_ratio)
@@ -944,16 +1149,15 @@ def index():
                     current_comments = "—"
                     box_counter = 0
                     
-                    # Extended up to column 9 (Column I)
                     for row in ws.iter_rows(min_col=1, max_col=9):
                         cell_retailer = row[1]
                         cell_brand = row[2]
                         cell_banner = row[3]
-                        cell_offer = row[4]      # Column E: Offer Type
-                        cell_period = row[5]     # Column F: Campaign Period
-                        cell_headline = row[6]   # Column G: Headline
-                        cell_link = row[7]       # Column H: Product Links
-                        cell_comments = row[8]   # Column I: Other Comments
+                        cell_offer = row[4]      
+                        cell_period = row[5]     
+                        cell_headline = row[6]   
+                        cell_link = row[7]       
+                        cell_comments = row[8]   
                         
                         if cell_retailer and cell_retailer.value and str(cell_retailer.value).strip():
                             current_retailer = sanitize_filename(str(cell_retailer.value).strip().upper())
@@ -974,22 +1178,18 @@ def index():
                             current_headline = "—"
                             current_comments = "—"
 
-                        # Column E (Offer Type)
                         if cell_offer and cell_offer.value is not None:
                             current_offer_type = format_offer_value(cell_offer.value)
 
-                        # Column F (Period)
                         if cell_period and cell_period.value:
                             if isinstance(cell_period.value, (datetime, date)):
                                 current_period = cell_period.value.strftime("%d/%m/%y")
                             else:
                                 current_period = str(cell_period.value).strip()
 
-                        # Column G (Headline)
                         if cell_headline and cell_headline.value and str(cell_headline.value).strip():
                             current_headline = str(cell_headline.value).strip()
 
-                        # Column I (Other Comments)
                         if cell_comments and cell_comments.value and str(cell_comments.value).strip():
                             current_comments = str(cell_comments.value).strip()
                             
@@ -1143,12 +1343,32 @@ def generate_banner():
             img_1024 = Image.open(io.BytesIO(base64.b64decode(response.data[0].b64_json))).convert("RGB")
             file_1024 = "Banner_1024x1024.png"
             img_1024.save(os.path.join(target_dir, file_1024))
-            
-            return jsonify({
-                "success": True, 
+
+            # --- AI-based item detection: draw a rectangle around the product ---
+            result_images = {"1024x1024": f"{base_path}/{file_1024}"}
+            bbox_error = None
+            try:
+                bbox = detect_item_bbox(img_1024)
+                img_bbox = draw_bbox_on_image(img_1024, bbox)
+                file_1024_bbox = "Banner_1024x1024_BBox.png"
+                img_bbox.save(os.path.join(target_dir, file_1024_bbox))
+                result_images["1024x1024_bbox"] = f"{base_path}/{file_1024_bbox}"
+            except Exception as bbox_err:
+                import traceback
+                traceback.print_exc()
+                # REMOVED TRUNCATION SO FULL ERROR DISPLAYS IF IT FAILS
+                bbox_error = str(bbox_err)
+                print(f"Bounding box detection failed for {base_path}: {bbox_error}")
+
+            payload = {
+                "success": True,
                 "step": 1,
-                "images": {"1024x1024": f"{base_path}/{file_1024}"}
-            })
+                "images": result_images
+            }
+            if bbox_error:
+                payload["bbox_error"] = bbox_error
+
+            return jsonify(payload)
         except Exception as e:
             return jsonify({"success": False, "error": str(e)})
 
