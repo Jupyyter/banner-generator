@@ -2,6 +2,7 @@ import os
 import re
 import time
 import math
+import random
 import threading
 import webbrowser
 import base64
@@ -617,14 +618,14 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                                 let bboxBlock = '';
                                 if (result.images['1024x1024_bbox']) {
                                     bboxBlock = `
-                                        <div class="banner-res-item">
+                                        <div class="banner-res-item" style="flex: 1; min-width: 300px;">
                                             <h5>1024 x 1024 (Item Bounding Box)</h5>
                                             <img src="/downloads/${result.images['1024x1024_bbox']}?t=${t}" style="max-height: 250px; object-fit: contain;">
                                         </div>
                                     `;
                                 } else if (result.bbox_error) {
                                     bboxBlock = `
-                                        <div class="banner-res-item">
+                                        <div class="banner-res-item" style="flex: 1; min-width: 300px;">
                                             <h5>Item Bounding Box</h5>
                                             <span class="error-text" style="font-size:12px;">Detection failed: ${result.bbox_error}</span>
                                         </div>
@@ -632,11 +633,13 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                                 }
                                 imgContainer.innerHTML = `
                                     <div class="banner-results-container" id="res-container-${btnContainerId}">
-                                        <div class="banner-res-item">
-                                            <h5>1024 x 1024 (Helper Image)</h5>
-                                            <img src="/downloads/${result.images['1024x1024']}?t=${t}" style="max-height: 250px; object-fit: contain;">
+                                        <div style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
+                                            <div class="banner-res-item" style="flex: 1; min-width: 300px;">
+                                                <h5>1024 x 1024 (Helper Image)</h5>
+                                                <img src="/downloads/${result.images['1024x1024']}?t=${t}" style="max-height: 250px; object-fit: contain;">
+                                            </div>
+                                            ${bboxBlock}
                                         </div>
-                                        ${bboxBlock}
                                     </div>
                                 `;
                                 
@@ -651,25 +654,30 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                                 
                                 let bannerContainer = document.getElementById(`res-container-${btnContainerId}`);
                                 bannerContainer.innerHTML += `
-                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 10px 0;">
-                                    <div class="banner-res-item step2-item">
-                                        <h5>${result.res1_label} (FLUX Blended)</h5>
-                                        <img src="/downloads/${result.images['res1']}?t=${t}">
+                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 15px 0;">
+                                    <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${result.res1_label} Banner Expansion</h4>
+                                    <div class="step2-item" style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
+                                        <div class="banner-res-item" style="flex: 1; min-width: 45%;">
+                                            <h5>FLUX Blended Result</h5>
+                                            <img src="/downloads/${result.images['res1']}?t=${t}" style="max-width: 100%;">
+                                        </div>
+                                        <div class="banner-res-item" style="flex: 1; min-width: 45%;">
+                                            <h5>Crisp Original Center Overlaid</h5>
+                                            <img src="/downloads/${result.images['res1_crisp']}?t=${t}" style="max-width: 100%;">
+                                        </div>
                                     </div>
-                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 10px 0;">
-                                    <div class="banner-res-item step2-item">
-                                        <h5>${result.res1_label} (Crisp Original Center Overlaid)</h5>
-                                        <img src="/downloads/${result.images['res1_crisp']}?t=${t}">
-                                    </div>
-                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 10px 0;">
-                                    <div class="banner-res-item step2-item">
-                                        <h5>${result.res2_label} (FLUX Blended)</h5>
-                                        <img src="/downloads/${result.images['res2']}?t=${t}" style="max-height: 400px; object-fit: contain;">
-                                    </div>
-                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 10px 0;">
-                                    <div class="banner-res-item step2-item">
-                                        <h5>${result.res2_label} (Crisp Original Center Overlaid)</h5>
-                                        <img src="/downloads/${result.images['res2_crisp']}?t=${t}" style="max-height: 400px; object-fit: contain;">
+                                    
+                                    <hr class="step2-item" style="border-color: #333; width: 100%; margin: 15px 0;">
+                                    <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${result.res2_label} Banner Expansion</h4>
+                                    <div class="step2-item" style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
+                                        <div class="banner-res-item" style="flex: 1; min-width: 45%;">
+                                            <h5>FLUX Blended Result</h5>
+                                            <img src="/downloads/${result.images['res2']}?t=${t}" style="max-height: 400px; object-fit: contain;">
+                                        </div>
+                                        <div class="banner-res-item" style="flex: 1; min-width: 45%;">
+                                            <h5>Crisp Original Center Overlaid</h5>
+                                            <img src="/downloads/${result.images['res2_crisp']}?t=${t}" style="max-height: 400px; object-fit: contain;">
+                                        </div>
                                     </div>
                                 `;
                                 
@@ -768,6 +776,9 @@ def create_smooth_studio_canvas(img_resized, target_w, target_h, paste_x, paste_
     new_w, new_h = img_resized.size
     canvas = Image.new("RGB", (target_w, target_h))
     
+    # We dynamically stretch edges. If a wing is completely out of bounds (negative paste_x/y), 
+    # it gets safely ignored because of the padding checks.
+
     # 1. Left Wing
     if paste_x > 0:
         left_strip = img_resized.crop((0, 0, min(16, new_w), new_h))
@@ -798,7 +809,8 @@ def create_smooth_studio_canvas(img_resized, target_w, target_h, paste_x, paste_
         bottom_blurred = bottom_stretched.filter(ImageFilter.GaussianBlur(radius=2))
         canvas.paste(bottom_blurred, (paste_x, paste_y + new_h))
         
-    # 5. Crisp original image
+    # 5. Crisp original image. 
+    # (If paste_x or paste_y is negative, PIL safely crops the off-canvas sections)
     canvas.paste(img_resized, (paste_x, paste_y))
     return canvas
 
@@ -877,181 +889,57 @@ def generate_universal_wave_mask(target_w, target_h, paste_x, paste_y, new_w, ne
     mask = mask.filter(ImageFilter.GaussianBlur(radius=2))
     return mask
 
-# --- Dedicated object-detection model for item bounding boxes ---
-_object_detector = None
-_object_detector_lock = threading.Lock()
+def detect_item_bbox_api(img, fal_key):
+    """
+    Replaces the local OWLv2 + SAM pipeline.
+    Uses Fal.ai's BiRefNet background remover to isolate the product 
+    and extract a tight bounding box from the alpha mask.
+    """
+    auth_header = fal_key.strip()
+    if not auth_header.startswith("Key ") and not auth_header.startswith("Bearer "):
+        auth_header = f"Key {auth_header}"
 
-PRODUCT_DETECTION_LABELS = [
-    "bottle", "cosmetic bottle", "skincare bottle", "spray bottle",
-    "pump bottle", "jar", "cream jar", "tube", "box", "product packaging"
-]
+    headers = {
+        "Authorization": auth_header,
+        "Content-Type": "application/json"
+    }
 
-PROP_DETECTION_LABELS = [
-    "flower", "petal", "leaf", "plant", "foam", "bubbles", "soap suds",
-    "plate", "dish", "stand", "pedestal", "stone", "rock", "candle",
-    "ribbon", "decoration", "fruit", "ice cube", "shadow", "reflection"
-]
+    # Pass the image to BiRefNet v2 for high-res segmentation
+    payload = {
+        "image_url": img_to_data_uri(img, "PNG")
+    }
 
-def _select_torch_device():
-    import torch
-    
-    # 1. DirectML (AMD/Intel on Windows via torch_directml)
-    try:
-        import torch_directml
-        if torch_directml.is_available():
-            return torch_directml.device()
-    except ImportError:
-        pass
-        
-    # 2. CUDA (NVIDIA on Windows/Linux)
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-        
-    # 3. MPS (Apple Silicon Mac)
-    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-        return torch.device("mps")
-
-    raise Exception(
-        "GPU requested, but PyTorch cannot find a compatible backend. "
-        "Since you have an AMD GPU, please run: "
-        "'pip install torch-directml' to enable AMD acceleration."
+    response = requests.post(
+        "https://fal.run/fal-ai/birefnet/v2",
+        headers=headers,
+        json=payload,
+        timeout=60
     )
-
-def get_object_detector():
-    global _object_detector
-    if _object_detector is None:
-        with _object_detector_lock:
-            if _object_detector is None:
-                import torch
-                device = _select_torch_device()
-                print(f"[object-detector] loading OWLv2 explicitly on GPU device: {device}")
-                model_name = "google/owlv2-base-patch16-ensemble"
-                
-                try:
-                    # Safest approach for newer transformers versions
-                    from transformers import AutoProcessor, AutoModelForZeroShotObjectDetection
-                    processor = AutoProcessor.from_pretrained(model_name)
-                    model = AutoModelForZeroShotObjectDetection.from_pretrained(model_name)
-                except Exception as e:
-                    print(f"[object-detector] AutoProcessor failed ({e}), falling back to explicit import...")
-                    from transformers import Owlv2Processor, Owlv2ForObjectDetection
-                    processor = Owlv2Processor.from_pretrained(model_name)
-                    model = Owlv2ForObjectDetection.from_pretrained(model_name)
-                    
-                model.to(device)
-                model.eval()
-                _object_detector = {"model": model, "processor": processor, "device": device}
-    return _object_detector
-
-def _box_tuple(pred):
-    b = pred["box"]
-    return (b["xmin"], b["ymin"], b["xmax"], b["ymax"])
-
-def _box_area(box):
-    x_min, y_min, x_max, y_max = box
-    return max(0, x_max - x_min) * max(0, y_max - y_min)
-
-def _iou(box_a, box_b):
-    ax1, ay1, ax2, ay2 = box_a
-    bx1, by1, bx2, by2 = box_b
-    inter_x1, inter_y1 = max(ax1, bx1), max(ay1, by1)
-    inter_x2, inter_y2 = min(ax2, bx2), min(ay2, by2)
-    inter_area = max(0, inter_x2 - inter_x1) * max(0, inter_y2 - inter_y1)
-    if inter_area == 0:
-        return 0.0
-    union_area = _box_area(box_a) + _box_area(box_b) - inter_area
-    return inter_area / union_area if union_area > 0 else 0.0
-
-def _run_object_detector(img_rgb):
-    """Runs OWLv2 directly on GPU."""
-    import torch
-    detector = get_object_detector()
-    model = detector["model"]
-    processor = detector["processor"]
-    device = detector["device"]
-
-    all_labels = PRODUCT_DETECTION_LABELS + PROP_DETECTION_LABELS
-
-    inputs = processor(text=[all_labels], images=img_rgb, return_tensors="pt")
-    inputs = {k: v.to(device) for k, v in inputs.items()}
-
-    with torch.no_grad():
-        outputs = model(**inputs)
-
-    target_sizes = torch.tensor([img_rgb.size[::-1]], device=device)
     
-    # Safely grab the post_processing logic regardless of transformers version
-    if hasattr(processor, 'post_process_object_detection'):
-        post_process_fn = processor.post_process_object_detection
-    elif hasattr(processor, 'image_processor') and hasattr(processor.image_processor, 'post_process_object_detection'):
-        post_process_fn = processor.image_processor.post_process_object_detection
+    if response.status_code != 200:
+        raise Exception(f"Fal API Error {response.status_code}: {response.text}")
+    
+    res_data = response.json()
+    result_url = res_data.get("image", {}).get("url")
+    if not result_url:
+        raise Exception(f"Failed to get segmented image. Response: {res_data}")
+
+    if result_url.startswith("data:"):
+        header, encoded = result_url.split(",", 1)
+        img_bytes = base64.b64decode(encoded)
     else:
-        post_process_fn = getattr(processor, 'post_process_grounded_object_detection', 
-                                  getattr(processor.image_processor, 'post_process_grounded_object_detection', None))
+        img_resp = requests.get(result_url, timeout=30)
+        img_bytes = img_resp.content
 
-    results = post_process_fn(
-        outputs=outputs, target_sizes=target_sizes, threshold=0.05
-    )[0]
-
-    predictions = []
-    # Using .cpu() strictly to get simple floats back for python bounding boxes
-    for box, score, label_idx in zip(results["boxes"], results["scores"], results["labels"]):
-        box_vals = [float(v) for v in box.detach().cpu().tolist()]
-        predictions.append({
-            "label": all_labels[int(label_idx)],
-            "score": float(score.detach().cpu()),
-            "box": {"xmin": box_vals[0], "ymin": box_vals[1], "xmax": box_vals[2], "ymax": box_vals[3]}
-        })
-    return predictions
-
-def detect_item_bbox(img, score_threshold=0.15, prop_overlap_iou=0.3, min_area_ratio=0.2):
-    predictions = _run_object_detector(img.convert("RGB"))
-    if not predictions:
-        raise Exception("No item detected in the image.")
-
-    product_labels = set(PRODUCT_DETECTION_LABELS)
-    prop_labels = set(PROP_DETECTION_LABELS)
-
-    product_dets = [p for p in predictions if p["label"] in product_labels and p["score"] >= score_threshold]
-    prop_dets = [p for p in predictions if p["label"] in prop_labels]
-
-    if not product_dets:
-        fallback = [p for p in predictions if p["label"] in product_labels]
-        if not fallback:
-            raise Exception("No product-like item detected in the image.")
-        product_dets = [max(fallback, key=lambda p: p["score"])]
-
-    # Step 2: suppress product detections better explained by a prop label.
-    filtered = []
-    for p in product_dets:
-        p_box = _box_tuple(p)
-        explained_by_prop = any(
-            prop["score"] >= p["score"] and _iou(p_box, _box_tuple(prop)) >= prop_overlap_iou
-            for prop in prop_dets
-        )
-        if not explained_by_prop:
-            filtered.append(p)
-    if not filtered:
-        filtered = product_dets  # never filter down to nothing
-
-    # Step 3: drop stray boxes much smaller than the largest surviving one.
-    max_area = max(_box_area(_box_tuple(p)) for p in filtered)
-    main_dets = [p for p in filtered if _box_area(_box_tuple(p)) >= min_area_ratio * max_area]
-
-    x_min = min(p["box"]["xmin"] for p in main_dets)
-    y_min = min(p["box"]["ymin"] for p in main_dets)
-    x_max = max(p["box"]["xmax"] for p in main_dets)
-    y_max = max(p["box"]["ymax"] for p in main_dets)
-
-    x_min = max(0, int(x_min))
-    y_min = max(0, int(y_min))
-    x_max = min(img.width, int(x_max))
-    y_max = min(img.height, int(y_max))
-
-    if x_max <= x_min or y_max <= y_min:
-        raise Exception("Detector returned an invalid bounding box.")
-
-    return (x_min, y_min, x_max, y_max)
+    transparent_img = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
+    
+    alpha_channel = transparent_img.split()[-1]
+    bbox = alpha_channel.getbbox()
+    
+    if not bbox:
+        raise Exception("No product detected (API returned an empty mask).")
+        
+    return bbox
 
 def draw_bbox_on_image(img, bbox, color=(255, 40, 40), width=6):
     img_copy = img.convert("RGB").copy()
@@ -1065,14 +953,9 @@ def draw_bbox_on_image(img, bbox, color=(255, 40, 40), width=6):
     draw.rectangle([x_min, y_min, x_max, y_max], outline=color, width=width)
     return img_copy
 
-def run_flux_fill(img_base, target_w, target_h, fal_key, prompt):
-    scale_ratio = min(target_w / img_base.width, target_h / img_base.height)
-    new_w = int(img_base.width * scale_ratio)
-    new_h = int(img_base.height * scale_ratio)
-    img_resized = img_base.resize((new_w, new_h), Image.Resampling.LANCZOS)
+def run_flux_fill(img_base, target_w, target_h, fal_key, prompt, paste_x, paste_y, new_w, new_h):
     
-    paste_x = (target_w - new_w) // 2
-    paste_y = (target_h - new_h) // 2
+    img_resized = img_base.resize((new_w, new_h), Image.Resampling.LANCZOS)
     
     canvas = create_smooth_studio_canvas(img_resized, target_w, target_h, paste_x, paste_y)
     mask = generate_universal_wave_mask(target_w, target_h, paste_x, paste_y, new_w, new_h, max_offset=32, frequency=4)
@@ -1122,7 +1005,8 @@ def run_flux_fill(img_base, target_w, target_h, fal_key, prompt):
         ai_generated_img = ai_generated_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
     blended_final = Image.composite(ai_generated_img, canvas, mask)
-    return canvas, blended_final
+    
+    return canvas, blended_final, img_resized
 
 @app.route('/', methods=['GET', 'POST'])
 def index():
@@ -1348,15 +1232,19 @@ def generate_banner():
             result_images = {"1024x1024": f"{base_path}/{file_1024}"}
             bbox_error = None
             try:
-                bbox = detect_item_bbox(img_1024)
+                bbox = detect_item_bbox_api(img_1024, fal_key)
                 img_bbox = draw_bbox_on_image(img_1024, bbox)
                 file_1024_bbox = "Banner_1024x1024_BBox.png"
                 img_bbox.save(os.path.join(target_dir, file_1024_bbox))
                 result_images["1024x1024_bbox"] = f"{base_path}/{file_1024_bbox}"
+                
+                # Save the bounding box to a simple text file so Step 2 can read and reuse it easily 
+                with open(os.path.join(target_dir, "bbox.txt"), "w") as bf:
+                    bf.write(f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}")
+                    
             except Exception as bbox_err:
                 import traceback
                 traceback.print_exc()
-                # REMOVED TRUNCATION SO FULL ERROR DISPLAYS IF IT FAILS
                 bbox_error = str(bbox_err)
                 print(f"Bounding box detection failed for {base_path}: {bbox_error}")
 
@@ -1380,6 +1268,25 @@ def generate_banner():
                 return jsonify({"success": False, "error": "Helper image missing. Please try Step 1 again."})
 
             img_1024 = Image.open(img_1024_path).convert("RGB")
+            
+            # Read bounding box text file if it exists 
+            bbox = None
+            bbox_path = os.path.join(target_dir, "bbox.txt")
+            if os.path.exists(bbox_path):
+                try:
+                    with open(bbox_path, "r") as bf:
+                        parts = bf.read().split(',')
+                        if len(parts) == 4:
+                            bbox = (int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3]))
+                except Exception as e:
+                    print("Error reading bbox cache:", str(e))
+                    
+            # Safe fallback if bbox generation failed completely during Step 1
+            if bbox is None:
+                bbox = (256, 256, 768, 768)
+                
+            box_w = max(1, bbox[2] - bbox[0])
+            box_h = max(1, bbox[3] - bbox[1])
 
             retailer_clean = retailer.replace(" ", "").upper()
             if "DR.MAX" in retailer_clean:
@@ -1394,8 +1301,36 @@ def generate_banner():
                 "soft studio lighting, uniform empty copy space for text, seamless minimal background, ultra high resolution"
             )
 
-            # --- BANNER 1 (1300x300 or 2280x660) ---
-            canvas1, final_res1 = run_flux_fill(img_1024, res1_w, res1_h, fal_key, flux_prompt)
+            # --- BANNER 1 (Wide: 1300x300 or 2280x660) ---
+            # Use Bounding Box scaling logic
+            scale_ratio1 = res1_h / float(box_h)
+            new_w1 = max(1, int(img_1024.width * scale_ratio1))
+            new_h1 = max(1, int(img_1024.height * scale_ratio1))
+            
+            # Align perfectly with the bounding box height
+            paste_y1 = int(-(bbox[1] * scale_ratio1))
+            
+            # 85% chance to place dynamically in the middle 50%
+            if random.random() < 0.85:
+                min_x = int(res1_w * 0.25)
+                max_x = int(res1_w * 0.75) - new_w1
+                
+                # Failsafe if resized image is too wide for 50% area
+                if min_x > max_x:
+                    paste_x1 = (res1_w - new_w1) // 2
+                else:
+                    paste_x1 = random.randint(min_x, max_x)
+            else:
+                # 15% chance to place at the very left (+70) or right (-70)
+                if random.random() < 0.5:
+                    paste_x1 = 70
+                else:
+                    paste_x1 = res1_w - 70 - new_w1
+
+            canvas1, final_res1, img_res1_resized = run_flux_fill(
+                img_1024, res1_w, res1_h, fal_key, flux_prompt, 
+                paste_x1, paste_y1, new_w1, new_h1
+            )
             
             file_res1_before = f"Banner_{res1_w}x{res1_h}_Before_AI.png"
             file_res1_after = f"Banner_{res1_w}x{res1_h}_After_AI.png"
@@ -1404,19 +1339,39 @@ def generate_banner():
             canvas1.save(os.path.join(target_dir, file_res1_before))
             final_res1.save(os.path.join(target_dir, file_res1_after))
 
-            scale_ratio1 = min(res1_w / img_1024.width, res1_h / img_1024.height)
-            new_w1 = int(img_1024.width * scale_ratio1)
-            new_h1 = int(img_1024.height * scale_ratio1)
-            img_res1_crisp = img_1024.resize((new_w1, new_h1), Image.Resampling.LANCZOS)
-            paste_x1 = (res1_w - new_w1) // 2
-            paste_y1 = (res1_h - new_h1) // 2
-
             final_res1_crisp = final_res1.copy()
-            final_res1_crisp.paste(img_res1_crisp, (paste_x1, paste_y1))
+            final_res1_crisp.paste(img_res1_resized, (paste_x1, paste_y1))
             final_res1_crisp.save(os.path.join(target_dir, file_res1_crisp))
 
-            # --- BANNER 2 (418x567 or 1080x990) ---
-            canvas2, final_res2 = run_flux_fill(img_1024, res2_w, res2_h, fal_key, flux_prompt)
+            # --- BANNER 2 (Small: 418x567 or 1080x990) ---
+            if res2_w == 418:
+                # Direct resize to 418x418 and place at bottom
+                new_w2 = 418
+                new_h2 = 418
+                paste_x2 = 0
+                paste_y2 = res2_h - new_h2
+            else: 
+                # 1080x990 Logic
+                if box_h > box_w:
+                    new_w2 = int(res2_w * 0.75)
+                    new_h2 = new_w2
+                    paste_y2 = res2_h - new_h2
+                    # Random bottom left / bottom right
+                    if random.random() < 0.5:
+                        paste_x2 = 0
+                    else:
+                        paste_x2 = res2_w - new_w2
+                else:
+                    new_w2 = int(res2_h * 0.75)
+                    new_h2 = new_w2
+                    paste_y2 = res2_h - new_h2
+                    # Very bottom middle
+                    paste_x2 = (res2_w - new_w2) // 2
+
+            canvas2, final_res2, img_res2_resized = run_flux_fill(
+                img_1024, res2_w, res2_h, fal_key, flux_prompt, 
+                paste_x2, paste_y2, new_w2, new_h2
+            )
             
             file_res2_before = f"Banner_{res2_w}x{res2_h}_Before_AI.png"
             file_res2_after = f"Banner_{res2_w}x{res2_h}_After_AI.png"
@@ -1425,15 +1380,8 @@ def generate_banner():
             canvas2.save(os.path.join(target_dir, file_res2_before))
             final_res2.save(os.path.join(target_dir, file_res2_after))
 
-            scale_ratio2 = min(res2_w / img_1024.width, res2_h / img_1024.height)
-            new_w2 = int(img_1024.width * scale_ratio2)
-            new_h2 = int(img_1024.height * scale_ratio2)
-            img_res2_crisp = img_1024.resize((new_w2, new_h2), Image.Resampling.LANCZOS)
-            paste_x2 = (res2_w - new_w2) // 2
-            paste_y2 = (res2_h - new_h2) // 2
-
             final_res2_crisp = final_res2.copy()
-            final_res2_crisp.paste(img_res2_crisp, (paste_x2, paste_y2))
+            final_res2_crisp.paste(img_res2_resized, (paste_x2, paste_y2))
             final_res2_crisp.save(os.path.join(target_dir, file_res2_crisp))
 
             return jsonify({
