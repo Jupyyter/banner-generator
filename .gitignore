@@ -1,0 +1,15 @@
+# Ignore specific folders
+node_modules/
+dist/
+build/
+venv/
+projects/
+.idea/
+.vscode/
+
+# Ignore a folder inside a subfolder
+src/temp/
+
+# Ignore sensitive files (recommended)
+.env
+*.log

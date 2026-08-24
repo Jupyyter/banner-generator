@@ -8,6 +8,7 @@ import webbrowser
 import base64
 import io
 import requests
+import json
 from datetime import datetime, date
 from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
@@ -18,6 +19,8 @@ from PIL import Image, ImageFilter, ImageDraw
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECTS_DIR = os.path.join(BASE_DIR, "projects")
+os.makedirs(PROJECTS_DIR, exist_ok=True)
 
 scraper_session = curl_req.Session(impersonate="chrome120")
 
@@ -54,8 +57,8 @@ HTML_TEMPLATE = """
         .api-keys-section { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; padding: 20px; margin-bottom: 20px; }
         .input-group { margin-bottom: 10px; text-align: left; }
         .input-group label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom: 5px; font-weight: 600;}
-        .input-group input { width: 100%; padding: 10px; background: var(--bg-main); border: 1px solid var(--border); color: #fff; border-radius: 4px; box-sizing: border-box; font-family: monospace;}
-        .input-group input:focus { border-color: var(--accent); outline: none; }
+        .input-group input, select { width: 100%; padding: 10px; background: var(--bg-main); border: 1px solid var(--border); color: #fff; border-radius: 4px; box-sizing: border-box; font-family: monospace;}
+        .input-group input:focus, select:focus { border-color: var(--accent); outline: none; }
 
         .upload-section { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; padding: 30px; text-align: center; box-shadow: 0 4px 6px rgba(0,0,0,0.3); margin-bottom: 20px; }
         
@@ -86,35 +89,13 @@ HTML_TEMPLATE = """
         .banner-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px dashed var(--border);}
         .banner-header h4 { margin: 0; color: #d7ba7d; font-size: 16px; }
         
-        /* 4-COLUMN METADATA BAR */
         .banner-meta-grid {
-            display: grid;
-            grid-template-columns: 0.9fr 1.8fr 1.1fr 1.2fr;
-            gap: 12px;
-            background: var(--bg-panel);
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            padding: 10px 15px;
-            margin-bottom: 15px;
-            align-items: center;
+            display: grid; grid-template-columns: 0.9fr 1.8fr 1.1fr 1.2fr; gap: 12px;
+            background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px;
+            padding: 10px 15px; margin-bottom: 15px; align-items: center;
         }
         .meta-col { display: flex; flex-direction: column; gap: 3px; }
-        
-        /* UNSELECTABLE / GHOST LABELS */
-        .meta-label { 
-            font-size: 11px; 
-            color: var(--text-muted); 
-            text-transform: uppercase; 
-            font-weight: 700; 
-            letter-spacing: 0.5px;
-            user-select: none;
-            -webkit-user-select: none;
-            -moz-user-select: none;
-            -ms-user-select: none;
-            pointer-events: none;
-            cursor: default;
-        }
-        
+        .meta-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; user-select: none; pointer-events: none; }
         .meta-value { font-size: 13px; color: #ffffff; font-weight: 600; word-break: break-word; }
 
         .action-buttons { display: flex; gap: 10px; align-items: center; position: relative;}
@@ -122,39 +103,20 @@ HTML_TEMPLATE = """
         .btn-generate:hover:not(:disabled) { opacity: 0.85; }
         .btn-generate:disabled { opacity: 0.6; cursor: not-allowed; }
 
-        /* DROPDOWN MENU STYLES */
         .dropdown { position: relative; display: inline-block; }
         .dropdown-btn { background: var(--bg-light); color: #fff; border: 1px solid var(--border); }
         .dropdown-btn .caret { font-size: 10px; transition: transform 0.2s ease; display: inline-block; margin-left: 4px; }
         .dropdown.open .caret { transform: rotate(180deg); }
         
         .dropdown-menu {
-            display: none;
-            position: absolute;
-            right: 0;
-            top: calc(100% + 5px);
-            background: var(--bg-panel);
-            border: 1px solid var(--border);
-            border-radius: 5px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-            z-index: 1000;
-            min-width: 170px;
-            overflow: hidden;
-            flex-direction: column;
+            display: none; position: absolute; right: 0; top: calc(100% + 5px);
+            background: var(--bg-panel); border: 1px solid var(--border); border-radius: 5px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5); z-index: 1000; min-width: 170px; overflow: hidden; flex-direction: column;
         }
         .dropdown-menu.show { display: flex; }
         .dropdown-item {
-            background: transparent;
-            color: #ffffff;
-            padding: 10px 14px;
-            border: none;
-            text-align: left;
-            cursor: pointer;
-            font-size: 13px;
-            font-weight: 600;
-            width: 100%;
-            transition: background 0.15s;
-            border-bottom: 1px solid rgba(255,255,255,0.05);
+            background: transparent; color: #ffffff; padding: 10px 14px; border: none; text-align: left;
+            cursor: pointer; font-size: 13px; font-weight: 600; width: 100%; transition: background 0.15s; border-bottom: 1px solid rgba(255,255,255,0.05);
         }
         .dropdown-item:last-child { border-bottom: none; }
         .dropdown-item:hover { background: var(--accent); color: #fff; }
@@ -174,14 +136,8 @@ HTML_TEMPLATE = """
         .queue-status-bar { margin-bottom: 20px; font-weight: bold; color: var(--accent); font-size: 15px; }
 
         .banner-results-container {
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-            margin: 15px 0 25px 0;
-            background: #000;
-            padding: 20px;
-            border-radius: 6px;
-            border: 1px dashed var(--border);
+            display: flex; flex-direction: column; gap: 20px; margin: 15px 0 25px 0;
+            background: #000; padding: 20px; border-radius: 6px; border: 1px dashed var(--border);
         }
         .banner-res-item { text-align: center; }
         .banner-res-item h5 { margin: 0 0 8px 0; color: #d7ba7d; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;}
@@ -257,30 +213,55 @@ HTML_TEMPLATE = """
         {% endif %}
 
         {% if not tasks %}
-            <div class="upload-section">
-                <form method="POST" enctype="multipart/form-data">
-                    <div class="file-drop-area" id="file-drop-area">
-                        <span class="file-msg" id="file-msg">Click to browse or drag .xlsx file here</span>
-                        <input class="file-input" type="file" name="excel_file" id="excel-file" accept=".xlsx" required>
-                    </div>
-                    <button class="start-btn" type="submit">Start Processing</button>
-                </form>
+            <div style="display: flex; gap: 20px; flex-wrap: wrap;">
+                <!-- Create New Project -->
+                <div class="upload-section" style="flex: 1; min-width: 300px; margin-bottom: 0;">
+                    <h3 style="color: #fff; margin-top: 0; font-size: 18px; border-bottom: 1px solid var(--border); padding-bottom: 10px;">Create New Project</h3>
+                    <form method="POST" enctype="multipart/form-data">
+                        <div class="file-drop-area" id="file-drop-area">
+                            <span class="file-msg" id="file-msg">Click to browse or drag .xlsx file here</span>
+                            <input class="file-input" type="file" name="excel_file" id="excel-file" accept=".xlsx" required>
+                        </div>
+                        <button class="start-btn" type="submit">Start Processing</button>
+                    </form>
+                </div>
+
+                <!-- Continue Existing Project -->
+                {% if existing_projects %}
+                <div class="upload-section" style="flex: 1; min-width: 300px; margin-bottom: 0;">
+                    <h3 style="color: #fff; margin-top: 0; font-size: 18px; border-bottom: 1px solid var(--border); padding-bottom: 10px;">Continue Existing Project</h3>
+                    <form method="POST">
+                        <div style="height: 120px; display: flex; align-items: center; justify-content: center; margin-bottom: 20px; margin-top: 10px;">
+                            <select name="load_project" style="width: 100%; padding: 12px; background: var(--bg-main); color: #fff; border: 1px solid var(--border); border-radius: 4px; font-size: 14px; cursor: pointer; font-family: inherit;" required>
+                                <option value="" disabled selected>Select a past project folder...</option>
+                                {% for proj in existing_projects %}
+                                    <option value="{{ proj }}">{{ proj }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <button class="start-btn" type="submit" style="background: var(--purple);">Load Project</button>
+                    </form>
+                </div>
+                {% endif %}
             </div>
+            
             <script>
                 const fileInput = document.getElementById('excel-file');
                 const fileMsg = document.getElementById('file-msg');
                 const dropArea = document.getElementById('file-drop-area');
-                fileInput.addEventListener('change', () => {
-                    if(fileInput.files.length > 0) {
-                        fileMsg.textContent = fileInput.files[0].name;
-                        fileMsg.classList.add('selected');
-                        dropArea.classList.add('selected');
-                    } else {
-                        fileMsg.textContent = "Click to browse or drag .xlsx file here";
-                        fileMsg.classList.remove('selected');
-                        dropArea.classList.remove('selected');
-                    }
-                });
+                if (fileInput) {
+                    fileInput.addEventListener('change', () => {
+                        if(fileInput.files.length > 0) {
+                            fileMsg.textContent = fileInput.files[0].name;
+                            fileMsg.classList.add('selected');
+                            dropArea.classList.add('selected');
+                        } else {
+                            fileMsg.textContent = "Click to browse or drag .xlsx file here";
+                            fileMsg.classList.remove('selected');
+                            dropArea.classList.remove('selected');
+                        }
+                    });
+                }
             </script>
         {% else %}
             
@@ -289,6 +270,7 @@ HTML_TEMPLATE = """
 
             <script>
                 const tasks = {{ tasks|tojson }};
+                const bannerStatus = {{ banner_status|tojson }};
                 
                 const PROMPT_TEXT = `Creează un vizual de produs foarte clean, premium, tip reclamă de cosmetice / beauty editorial, folosind EXACT produsele încărcate de mine ca referință.
 
@@ -370,46 +352,108 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                             
                             const params = getEscapeParams(ret, br, ban, sessionDir, `img-gen-${uniqueId}`, `action-btn-${uniqueId}`);
                             const indicesArr = `[${hierarchy[ret][br][ban].join(',')}]`;
+                            const statusKey = ret + '|' + br + '|' + ban;
+                            const bStatus = bannerStatus[statusKey] || {};
                             
+                            let btnHtml = '';
+                            let imgHtml = '';
+                            
+                            if (bStatus.step2_imgs && bStatus.step2_imgs.length > 0) {
+                                btnHtml = renderCompletedButtons(params, uniqueId);
+                                imgHtml = `<div class="banner-results-container" id="res-container-action-btn-${uniqueId}">`;
+                                bStatus.step2_imgs.forEach(s2 => {
+                                    imgHtml += `
+                                        <hr class="step2-item" style="border-color: #333; width: 100%; margin: 15px 0;">
+                                        <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${s2.label} Banner Expansion</h4>
+                                        <div class="step2-item" style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
+                                            <div class="banner-res-item" style="flex: 1; min-width: 45%;">
+                                                <h5>FLUX Blended Result</h5>
+                                                <img src="/downloads/${s2.res}" style="max-height: 400px; object-fit: contain;">
+                                            </div>
+                                            <div class="banner-res-item" style="flex: 1; min-width: 45%;">
+                                                <h5>Crisp Original Center Overlaid</h5>
+                                                <img src="/downloads/${s2.crisp}" style="max-height: 400px; object-fit: contain;">
+                                            </div>
+                                        </div>
+                                    `;
+                                });
+                                imgHtml += `</div>`;
+                            } 
+                            else if (bStatus.step1_img) {
+                                btnHtml = `
+                                    <button class="btn-generate" style="background:#2ea043" onclick="generateBanner(${params}, 2)">Generate AI Banner</button>
+                                    <button class="btn-generate" style="background:var(--bg-light); color:#fff; border:1px solid var(--border);" onclick="confirmRetry(${params}, 1)">Retry Helper</button>
+                                `;
+                                let bboxBlock = '';
+                                if (bStatus.step1_bbox) {
+                                    bboxBlock = `
+                                        <div class="banner-res-item" style="flex: 1; min-width: 300px;">
+                                            <h5>1024 x 1024 (Item Bounding Box)</h5>
+                                            <img src="/downloads/${bStatus.step1_bbox}" style="max-height: 250px; object-fit: contain;">
+                                        </div>
+                                    `;
+                                }
+                                imgHtml = `
+                                    <div class="banner-results-container" id="res-container-action-btn-${uniqueId}">
+                                        <div style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
+                                            <div class="banner-res-item" style="flex: 1; min-width: 300px;">
+                                                <h5>1024 x 1024 (Helper Image)</h5>
+                                                <img src="/downloads/${bStatus.step1_img}" style="max-height: 250px; object-fit: contain;">
+                                            </div>
+                                            ${bboxBlock}
+                                        </div>
+                                    </div>
+                                `;
+                            }
+                            else if (bStatus.has_downloads) {
+                                btnHtml = `<button class="btn-generate" onclick="generateBanner(${params}, 1)">Generate Helper Image</button>`;
+                            }
+                            else {
+                                btnHtml = `<button class="btn-generate" id="btn-dl-${uniqueId}" onclick="queueDownload(${params}, ${indicesArr})">Download Images</button>`;
+                            }
+
                             html += `
                             <div class="banner-section">
                                 <div class="banner-header">
                                     <h4>Banner: ${ban}</h4>
                                     <div class="action-buttons" id="action-btn-${uniqueId}">
-                                        <button class="btn-generate" id="btn-dl-${uniqueId}" onclick="queueDownload(${params}, ${indicesArr})">Download Images</button>
+                                        ${btnHtml}
                                     </div>
                                 </div>
                                 
-                                <!-- 4-COLUMN METADATA DISPLAY WITH GHOST LABELS -->
                                 <div class="banner-meta-grid">
-                                    <div class="meta-col">
-                                        <span class="meta-label">Offer Type</span>
-                                        <span class="meta-value" style="color: var(--success);">${offerType}</span>
-                                    </div>
-                                    <div class="meta-col">
-                                        <span class="meta-label">Headline</span>
-                                        <span class="meta-value" style="color: #ffffff;">${headline}</span>
-                                    </div>
-                                    <div class="meta-col">
-                                        <span class="meta-label">Campaign Period</span>
-                                        <span class="meta-value" style="color: var(--link);">${period}</span>
-                                    </div>
-                                    <div class="meta-col">
-                                        <span class="meta-label">Other Comments</span>
-                                        <span class="meta-value" style="color: #d7ba7d;">${comments}</span>
-                                    </div>
+                                    <div class="meta-col"><span class="meta-label">Offer Type</span><span class="meta-value" style="color: var(--success);">${offerType}</span></div>
+                                    <div class="meta-col"><span class="meta-label">Headline</span><span class="meta-value" style="color: #ffffff;">${headline}</span></div>
+                                    <div class="meta-col"><span class="meta-label">Campaign Period</span><span class="meta-value" style="color: var(--link);">${period}</span></div>
+                                    <div class="meta-col"><span class="meta-label">Other Comments</span><span class="meta-value" style="color: #d7ba7d;">${comments}</span></div>
                                 </div>
 
-                                <div id="img-gen-${uniqueId}" style="display:none;"></div>
+                                <div id="img-gen-${uniqueId}" style="display:${imgHtml ? 'block' : 'none'};">${imgHtml}</div>
                                 <div class="results-grid">`;
                                 
-                            hierarchy[ret][br][ban].forEach(idx => {
+                            const dImgs = bStatus.downloaded_imgs || [];
+                            hierarchy[ret][br][ban].forEach((idx, localIdx) => {
+                                let imgPath = null;
+                                if (dImgs.length > localIdx) {
+                                    imgPath = dImgs[localIdx];
+                                } else if (dImgs.length > 0) {
+                                    imgPath = dImgs[0];
+                                }
+                                
+                                const url = tasks[idx].url;
+                                const linkHtml = (url === 'Local File' || url === '#') 
+                                    ? `<span style="color:var(--text-muted)">Local File Loaded</span>` 
+                                    : `<a href="${url}" target="_blank">Original Link</a>`;
+                                
                                 html += `
                                     <div class="result-card" id="card-${idx}">
-                                        <div id="indicator-${idx}" data-success="false">
-                                            <span style="font-size: 12px; color: var(--text-muted);">Waiting to download...</span>
+                                        <div id="indicator-${idx}" data-success="${!!imgPath}">
+                                            ${imgPath 
+                                                ? `<img src="/downloads/${imgPath}" alt="Product">` 
+                                                : `<span style="font-size: 12px; color: var(--text-muted);">Waiting to download...</span>`
+                                            }
                                         </div>
-                                        <div class="link-text"><a href="${tasks[idx].url}" target="_blank">Original Link</a></div>
+                                        <div class="link-text">${linkHtml}</div>
                                     </div>
                                 `;
                             });
@@ -776,17 +820,12 @@ def create_smooth_studio_canvas(img_resized, target_w, target_h, paste_x, paste_
     new_w, new_h = img_resized.size
     canvas = Image.new("RGB", (target_w, target_h))
     
-    # We dynamically stretch edges. If a wing is completely out of bounds (negative paste_x/y), 
-    # it gets safely ignored because of the padding checks.
-
-    # 1. Left Wing
     if paste_x > 0:
         left_strip = img_resized.crop((0, 0, min(16, new_w), new_h))
         left_stretched = left_strip.resize((paste_x, new_h), Image.Resampling.BILINEAR)
         left_blurred = left_stretched.filter(ImageFilter.GaussianBlur(radius=2))
         canvas.paste(left_blurred, (0, paste_y))
         
-    # 2. Right Wing
     right_pad = target_w - (paste_x + new_w)
     if right_pad > 0:
         right_strip = img_resized.crop((max(0, new_w - 16), 0, new_w, new_h))
@@ -794,14 +833,12 @@ def create_smooth_studio_canvas(img_resized, target_w, target_h, paste_x, paste_
         right_blurred = right_stretched.filter(ImageFilter.GaussianBlur(radius=2))
         canvas.paste(right_blurred, (paste_x + new_w, paste_y))
         
-    # 3. Top Wing
     if paste_y > 0:
         top_strip = img_resized.crop((0, 0, new_w, min(16, new_h)))
         top_stretched = top_strip.resize((new_w, paste_y), Image.Resampling.BILINEAR)
         top_blurred = top_stretched.filter(ImageFilter.GaussianBlur(radius=2))
         canvas.paste(top_blurred, (paste_x, 0))
         
-    # 4. Bottom Wing
     bottom_pad = target_h - (paste_y + new_h)
     if bottom_pad > 0:
         bottom_strip = img_resized.crop((0, max(0, new_h - 16), new_w, new_h))
@@ -809,8 +846,6 @@ def create_smooth_studio_canvas(img_resized, target_w, target_h, paste_x, paste_
         bottom_blurred = bottom_stretched.filter(ImageFilter.GaussianBlur(radius=2))
         canvas.paste(bottom_blurred, (paste_x, paste_y + new_h))
         
-    # 5. Crisp original image. 
-    # (If paste_x or paste_y is negative, PIL safely crops the off-canvas sections)
     canvas.paste(img_resized, (paste_x, paste_y))
     return canvas
 
@@ -890,11 +925,6 @@ def generate_universal_wave_mask(target_w, target_h, paste_x, paste_y, new_w, ne
     return mask
 
 def detect_item_bbox_api(img, fal_key):
-    """
-    Replaces the local OWLv2 + SAM pipeline.
-    Uses Fal.ai's BiRefNet background remover to isolate the product 
-    and extract a tight bounding box from the alpha mask.
-    """
     auth_header = fal_key.strip()
     if not auth_header.startswith("Key ") and not auth_header.startswith("Bearer "):
         auth_header = f"Key {auth_header}"
@@ -904,7 +934,6 @@ def detect_item_bbox_api(img, fal_key):
         "Content-Type": "application/json"
     }
 
-    # Pass the image to BiRefNet v2 for high-res segmentation
     payload = {
         "image_url": img_to_data_uri(img, "PNG")
     }
@@ -1008,15 +1037,84 @@ def run_flux_fill(img_base, target_w, target_h, fal_key, prompt, paste_x, paste_
     
     return canvas, blended_final, img_resized
 
+
+def rebuild_tasks_from_dir(session_dir):
+    """Fallback handler to read an existing project purely from disk (if JSON missing)."""
+    tasks = []
+    session_path = os.path.join(PROJECTS_DIR, session_dir)
+    if not os.path.isdir(session_path): return tasks
+    
+    for retailer in os.listdir(session_path):
+        ret_path = os.path.join(session_path, retailer)
+        if not os.path.isdir(ret_path): continue
+        
+        for brand in os.listdir(ret_path):
+            brand_path = os.path.join(ret_path, brand)
+            if not os.path.isdir(brand_path): continue
+            
+            for banner in os.listdir(brand_path):
+                banner_path = os.path.join(brand_path, banner)
+                if not os.path.isdir(banner_path): continue
+                
+                unimp_path = os.path.join(banner_path, "unimportant")
+                search_path = unimp_path if os.path.isdir(unimp_path) else banner_path
+                
+                product_files = [f for f in os.listdir(search_path) if f.startswith("product_")]
+                
+                base_task = {
+                    'url': 'Local File',
+                    'retailer': retailer,
+                    'brand': brand,
+                    'banner': banner,
+                    'session_dir': session_dir,
+                    'offer_type': '—',
+                    'period': '—',
+                    'headline': '—',
+                    'comments': '—'
+                }
+                
+                if not product_files:
+                    tasks.append(base_task.copy())
+                else:
+                    for _ in range(len(product_files)):
+                        tasks.append(base_task.copy())
+    return tasks
+
+
 @app.route('/', methods=['GET', 'POST'])
 def index():
     error_msg = None
     tasks = []
     
+    existing_projects = []
+    if os.path.exists(PROJECTS_DIR):
+        for d in os.listdir(PROJECTS_DIR):
+            if os.path.isdir(os.path.join(PROJECTS_DIR, d)):
+                if re.match(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$", d):
+                    existing_projects.append(d)
+    existing_projects.sort(reverse=True)
+    
     if request.method == 'POST':
-        if 'excel_file' not in request.files:
-            error_msg = "No file uploaded."
-        else:
+        # 1. LOAD PROJECT SCENARIO
+        if 'load_project' in request.form:
+            session_dir = request.form['load_project']
+            json_path = os.path.join(PROJECTS_DIR, session_dir, "project_data.json")
+            
+            if os.path.exists(json_path):
+                try:
+                    with open(json_path, "r", encoding="utf-8") as f:
+                        tasks = json.load(f)
+                except Exception as e:
+                    error_msg = f"Failed to load project JSON: {str(e)}"
+                    tasks = rebuild_tasks_from_dir(session_dir)
+            else:
+                tasks = rebuild_tasks_from_dir(session_dir)
+            
+            if not tasks:
+                error_msg = "Project loaded, but no valid data found inside."
+
+        # 2. CREATE NEW PROJECT SCENARIO (Excel Upload)
+        elif 'excel_file' in request.files:
             file = request.files['excel_file']
             if file and file.filename.endswith('.xlsx'):
                 try:
@@ -1103,11 +1201,81 @@ def index():
                                 'comments': current_comments
                             })
                             
-                    if not tasks: error_msg = "No valid links found in Column H."
+                    if tasks: 
+                        os.makedirs(os.path.join(PROJECTS_DIR, session_dir), exist_ok=True)
+                        with open(os.path.join(PROJECTS_DIR, session_dir, "project_data.json"), "w", encoding="utf-8") as f:
+                            json.dump(tasks, f, indent=2, ensure_ascii=False)
+                    else:
+                        error_msg = "No valid links found in Column H."
+                        
                 except Exception as e: error_msg = f"Error reading Excel file: {str(e)}"
             else: error_msg = "Invalid file format. Please upload an .xlsx file."
                 
-    return render_template_string(HTML_TEMPLATE, tasks=tasks, error_msg=error_msg)
+    # 3. VERIFY FILES ON DISK TO RESTORE UI STATE
+    banner_status = {}
+    for t in tasks:
+        key = f"{t['retailer']}|{t['brand']}|{t['banner']}"
+        if key not in banner_status:
+            banner_dir = os.path.join(PROJECTS_DIR, t['session_dir'], t['retailer'], t['brand'], t['banner'])
+            base_path = f"{t['session_dir']}/{t['retailer']}/{t['brand']}/{t['banner']}"
+            
+            unimportant_dir = os.path.join(banner_dir, "unimportant")
+            unimportant_base_path = f"{base_path}/unimportant"
+            
+            status = {
+                "has_downloads": False,
+                "step1_img": None,
+                "step1_bbox": None,
+                "step2_imgs": [],
+                "downloaded_imgs": []
+            }
+            if os.path.exists(banner_dir):
+                files = os.listdir(banner_dir)
+                
+                # Support older structures where everything is in root folder
+                if os.path.exists(unimportant_dir):
+                    unimportant_files = os.listdir(unimportant_dir)
+                    unimp_search_path = unimportant_base_path
+                else:
+                    unimportant_files = files
+                    unimp_search_path = base_path
+                
+                product_files = [f for f in unimportant_files if f.startswith("product_")]
+                if product_files:
+                    status["has_downloads"] = True
+                    def extract_idx(name):
+                        m = re.search(r"product_(\d+)", name)
+                        return int(m.group(1)) if m else 999
+                    product_files.sort(key=extract_idx)
+                    status["downloaded_imgs"] = [f"{unimp_search_path}/{pf}" for pf in product_files]
+
+                if "Banner_1024x1024.png" in unimportant_files:
+                    status["step1_img"] = f"{unimp_search_path}/Banner_1024x1024.png"
+                if "Banner_1024x1024_BBox.png" in unimportant_files:
+                    status["step1_bbox"] = f"{unimp_search_path}/Banner_1024x1024_BBox.png"
+                
+                # Final images are always meant to be in the root banner folder
+                step2_files = [f for f in files if f.endswith("_After_AI.png")]
+                if step2_files:
+                    step2_files.sort()
+                    for s2 in step2_files:
+                        crisp = s2.replace("_After_AI.png", "_CrispCenter.png")
+                        
+                        if crisp in unimportant_files:
+                            crisp_path = f"{unimp_search_path}/{crisp}"
+                        else:
+                            crisp_path = f"{base_path}/{crisp}" if crisp in files else f"{base_path}/{s2}"
+                            
+                        label_match = re.search(r"Banner_(\d+x\d+)_After_AI", s2)
+                        label = label_match.group(1) if label_match else s2
+                        status["step2_imgs"].append({
+                            "res": f"{base_path}/{s2}",
+                            "crisp": crisp_path,
+                            "label": label
+                        })
+            banner_status[key] = status
+            
+    return render_template_string(HTML_TEMPLATE, tasks=tasks, error_msg=error_msg, existing_projects=existing_projects, banner_status=banner_status)
 
 @app.route('/download_single', methods=['POST'])
 def download_single():
@@ -1161,16 +1329,17 @@ def download_single():
         ext = os.path.splitext(parsed_url.path)[1]
         if not ext or len(ext) > 5: ext = '.jpg'
         
-        target_dir = os.path.join(BASE_DIR, session_dir, retailer, brand, banner)
-        os.makedirs(target_dir, exist_ok=True)
+        target_dir = os.path.join(PROJECTS_DIR, session_dir, retailer, brand, banner)
+        unimportant_dir = os.path.join(target_dir, "unimportant")
+        os.makedirs(unimportant_dir, exist_ok=True)
         
         filename = f"product_{index}{ext}"
-        filepath = os.path.join(target_dir, filename)
+        filepath = os.path.join(unimportant_dir, filename)
         
         with open(filepath, 'wb') as f: 
             f.write(img_response.content)
             
-        return jsonify({"success": True, "image_path": f"{session_dir}/{retailer}/{brand}/{banner}/{filename}"})
+        return jsonify({"success": True, "image_path": f"{session_dir}/{retailer}/{brand}/{banner}/unimportant/{filename}"})
     except Exception as e: 
         print(f"Download/Save Error for {url}: {str(e)}")
         return jsonify({"success": False, "error": f"Save Error: {str(e)[:50]}"})
@@ -1190,28 +1359,37 @@ def generate_banner():
     if not api_key: return jsonify({"success": False, "error": "OpenAI API Key is missing."})
     if not fal_key: return jsonify({"success": False, "error": "Fal.ai (FLUX) API Key is missing."})
 
-    target_dir = os.path.join(BASE_DIR, session_dir, retailer, brand, banner)
-    os.makedirs(target_dir, exist_ok=True)
+    target_dir = os.path.join(PROJECTS_DIR, session_dir, retailer, brand, banner)
+    unimportant_dir = os.path.join(target_dir, "unimportant")
+    os.makedirs(unimportant_dir, exist_ok=True)
+    
     base_path = f"{session_dir}/{retailer}/{brand}/{banner}"
+    unimp_base_path = f"{base_path}/unimportant"
 
     if step == 1:
         try:
             from openai import OpenAI
             client = OpenAI(api_key=api_key)
             
-            product_files = [f for f in os.listdir(target_dir) if f.startswith("product_") and f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.avif', '.heic'))]
+            # Fetch products from unimportant folder (or target dir fallback for old setups)
+            product_files = [f for f in os.listdir(unimportant_dir) if f.startswith("product_") and f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.avif', '.heic'))]
+            read_dir = unimportant_dir
+            if not product_files:
+                product_files = [f for f in os.listdir(target_dir) if f.startswith("product_") and f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.avif', '.heic'))]
+                read_dir = target_dir
+            
             if not product_files:
                 return jsonify({"success": False, "error": "No product images found to use as reference."})
 
             image_files = []
             for i, p_file in enumerate(product_files[:16]):
-                p_path = os.path.join(target_dir, p_file)
+                p_path = os.path.join(read_dir, p_file)
                 p = Image.open(p_path)
                 
                 if p.mode not in ('RGB', 'RGBA'):
                     p = p.convert('RGBA')
                 
-                ref_path = os.path.join(target_dir, f"api_context_reference_{i}.png")
+                ref_path = os.path.join(unimportant_dir, f"api_context_reference_{i}.png")
                 p.save(ref_path, format="PNG")
                 
                 image_files.append(open(ref_path, "rb"))
@@ -1226,20 +1404,19 @@ def generate_banner():
             
             img_1024 = Image.open(io.BytesIO(base64.b64decode(response.data[0].b64_json))).convert("RGB")
             file_1024 = "Banner_1024x1024.png"
-            img_1024.save(os.path.join(target_dir, file_1024))
+            img_1024.save(os.path.join(unimportant_dir, file_1024))
 
             # --- AI-based item detection: draw a rectangle around the product ---
-            result_images = {"1024x1024": f"{base_path}/{file_1024}"}
+            result_images = {"1024x1024": f"{unimp_base_path}/{file_1024}"}
             bbox_error = None
             try:
                 bbox = detect_item_bbox_api(img_1024, fal_key)
                 img_bbox = draw_bbox_on_image(img_1024, bbox)
                 file_1024_bbox = "Banner_1024x1024_BBox.png"
-                img_bbox.save(os.path.join(target_dir, file_1024_bbox))
-                result_images["1024x1024_bbox"] = f"{base_path}/{file_1024_bbox}"
+                img_bbox.save(os.path.join(unimportant_dir, file_1024_bbox))
+                result_images["1024x1024_bbox"] = f"{unimp_base_path}/{file_1024_bbox}"
                 
-                # Save the bounding box to a simple text file so Step 2 can read and reuse it easily 
-                with open(os.path.join(target_dir, "bbox.txt"), "w") as bf:
+                with open(os.path.join(unimportant_dir, "bbox.txt"), "w") as bf:
                     bf.write(f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}")
                     
             except Exception as bbox_err:
@@ -1263,15 +1440,20 @@ def generate_banner():
     elif step == 2:
         try:
             file_1024 = "Banner_1024x1024.png"
-            img_1024_path = os.path.join(target_dir, file_1024)
+            img_1024_path = os.path.join(unimportant_dir, file_1024)
+            if not os.path.exists(img_1024_path):
+                img_1024_path = os.path.join(target_dir, file_1024) # fallback
+                
             if not os.path.exists(img_1024_path):
                 return jsonify({"success": False, "error": "Helper image missing. Please try Step 1 again."})
 
             img_1024 = Image.open(img_1024_path).convert("RGB")
             
-            # Read bounding box text file if it exists 
             bbox = None
-            bbox_path = os.path.join(target_dir, "bbox.txt")
+            bbox_path = os.path.join(unimportant_dir, "bbox.txt")
+            if not os.path.exists(bbox_path):
+                bbox_path = os.path.join(target_dir, "bbox.txt")
+                
             if os.path.exists(bbox_path):
                 try:
                     with open(bbox_path, "r") as bf:
@@ -1281,7 +1463,6 @@ def generate_banner():
                 except Exception as e:
                     print("Error reading bbox cache:", str(e))
                     
-            # Safe fallback if bbox generation failed completely during Step 1
             if bbox is None:
                 bbox = (256, 256, 768, 768)
                 
@@ -1302,26 +1483,21 @@ def generate_banner():
             )
 
             # --- BANNER 1 (Wide: 1300x300 or 2280x660) ---
-            # Use Bounding Box scaling logic
             scale_ratio1 = res1_h / float(box_h)
             new_w1 = max(1, int(img_1024.width * scale_ratio1))
             new_h1 = max(1, int(img_1024.height * scale_ratio1))
             
-            # Align perfectly with the bounding box height
             paste_y1 = int(-(bbox[1] * scale_ratio1))
             
-            # 85% chance to place dynamically in the middle 50%
             if random.random() < 0.85:
                 min_x = int(res1_w * 0.25)
                 max_x = int(res1_w * 0.75) - new_w1
                 
-                # Failsafe if resized image is too wide for 50% area
                 if min_x > max_x:
                     paste_x1 = (res1_w - new_w1) // 2
                 else:
                     paste_x1 = random.randint(min_x, max_x)
             else:
-                # 15% chance to place at the very left (+70) or right (-70)
                 if random.random() < 0.5:
                     paste_x1 = 70
                 else:
@@ -1336,37 +1512,81 @@ def generate_banner():
             file_res1_after = f"Banner_{res1_w}x{res1_h}_After_AI.png"
             file_res1_crisp = f"Banner_{res1_w}x{res1_h}_CrispCenter.png"
             
-            canvas1.save(os.path.join(target_dir, file_res1_before))
-            final_res1.save(os.path.join(target_dir, file_res1_after))
-
+            # Save Before_AI & CrispCenter to unimportant
+            canvas1.save(os.path.join(unimportant_dir, file_res1_before))
             final_res1_crisp = final_res1.copy()
             final_res1_crisp.paste(img_res1_resized, (paste_x1, paste_y1))
-            final_res1_crisp.save(os.path.join(target_dir, file_res1_crisp))
+            final_res1_crisp.save(os.path.join(unimportant_dir, file_res1_crisp))
+            
+            # Save Final Banner to target_dir
+            final_res1.save(os.path.join(target_dir, file_res1_after))
 
             # --- BANNER 2 (Small: 418x567 or 1080x990) ---
             if res2_w == 418:
-                # Direct resize to 418x418 and place at bottom
-                new_w2 = 418
-                new_h2 = 418
-                paste_x2 = 0
-                paste_y2 = res2_h - new_h2
+                bottom_pad = 40 if box_w > box_h else 35
+                
+                # Constraint 1: 35px padding left/right
+                max_box_w = res2_w - (35 * 2)
+                # Constraint 2: max height 65% (and minimum 35px top + bottom_pad)
+                max_box_h = min(res2_h - (35 + bottom_pad), res2_h * 0.65)
+                
+                # Calculate scale ratio to make bbox as big as possible within constraints
+                scale_w2 = max_box_w / float(box_w)
+                scale_h2 = max_box_h / float(box_h)
+                scale_ratio2 = min(scale_w2, scale_h2)
+                
+                scaled_box_w = box_w * scale_ratio2
+                scaled_box_h = box_h * scale_ratio2
+                
+                # MIDDLE BOTTOM placement:
+                # Horizontally centered
+                box_paste_x = (res2_w - scaled_box_w) / 2.0
+                # bottom_pad from the bottom
+                box_paste_y = res2_h - bottom_pad - scaled_box_h
+                
+                # Get total helper image scaled size
+                new_w2 = max(1, int(img_1024.width * scale_ratio2))
+                new_h2 = max(1, int(img_1024.height * scale_ratio2))
+                
+                # Deduct the internal offset of the bounding box to position the parent image correctly
+                paste_x2 = int(box_paste_x - (bbox[0] * scale_ratio2))
+                paste_y2 = int(box_paste_y - (bbox[1] * scale_ratio2))
+                
             else: 
                 # 1080x990 Logic
+                pad = 45
+                
+                # Constraint 1: 45px padding left/right
+                max_box_w = res2_w - (pad * 2)
+                # Constraint 2: max height 72% (and minimum 45px padding top/bottom)
+                max_box_h = min(res2_h - (pad * 2), res2_h * 0.72)
+                
+                # Calculate scale ratio to make bbox as big as possible within constraints
+                scale_w2 = max_box_w / float(box_w)
+                scale_h2 = max_box_h / float(box_h)
+                scale_ratio2 = min(scale_w2, scale_h2)
+                
+                scaled_box_w = box_w * scale_ratio2
+                scaled_box_h = box_h * scale_ratio2
+                
                 if box_h > box_w:
-                    new_w2 = int(res2_w * 0.75)
-                    new_h2 = new_w2
-                    paste_y2 = res2_h - new_h2
-                    # Random bottom left / bottom right
+                    # Random bottom left or bottom right
                     if random.random() < 0.5:
-                        paste_x2 = 0
+                        box_paste_x = pad
                     else:
-                        paste_x2 = res2_w - new_w2
+                        box_paste_x = res2_w - pad - scaled_box_w
                 else:
-                    new_w2 = int(res2_h * 0.75)
-                    new_h2 = new_w2
-                    paste_y2 = res2_h - new_h2
-                    # Very bottom middle
-                    paste_x2 = (res2_w - new_w2) // 2
+                    # Bottom middle
+                    box_paste_x = (res2_w - scaled_box_w) / 2.0
+                    
+                box_paste_y = res2_h - pad - scaled_box_h
+                
+                # Get total helper image scaled size
+                new_w2 = max(1, int(img_1024.width * scale_ratio2))
+                new_h2 = max(1, int(img_1024.height * scale_ratio2))
+                
+                paste_x2 = int(box_paste_x - (bbox[0] * scale_ratio2))
+                paste_y2 = int(box_paste_y - (bbox[1] * scale_ratio2))
 
             canvas2, final_res2, img_res2_resized = run_flux_fill(
                 img_1024, res2_w, res2_h, fal_key, flux_prompt, 
@@ -1377,12 +1597,14 @@ def generate_banner():
             file_res2_after = f"Banner_{res2_w}x{res2_h}_After_AI.png"
             file_res2_crisp = f"Banner_{res2_w}x{res2_h}_CrispCenter.png"
             
-            canvas2.save(os.path.join(target_dir, file_res2_before))
-            final_res2.save(os.path.join(target_dir, file_res2_after))
-
+            # Save Before_AI & CrispCenter to unimportant
+            canvas2.save(os.path.join(unimportant_dir, file_res2_before))
             final_res2_crisp = final_res2.copy()
             final_res2_crisp.paste(img_res2_resized, (paste_x2, paste_y2))
-            final_res2_crisp.save(os.path.join(target_dir, file_res2_crisp))
+            final_res2_crisp.save(os.path.join(unimportant_dir, file_res2_crisp))
+            
+            # Save Final Banner to target_dir
+            final_res2.save(os.path.join(target_dir, file_res2_after))
 
             return jsonify({
                 "success": True, 
@@ -1391,9 +1613,9 @@ def generate_banner():
                 "res2_label": f"{res2_w} x {res2_h}",
                 "images": {
                     "res1": f"{base_path}/{file_res1_after}",
-                    "res1_crisp": f"{base_path}/{file_res1_crisp}",
+                    "res1_crisp": f"{unimp_base_path}/{file_res1_crisp}",
                     "res2": f"{base_path}/{file_res2_after}",
-                    "res2_crisp": f"{base_path}/{file_res2_crisp}"
+                    "res2_crisp": f"{unimp_base_path}/{file_res2_crisp}"
                 }
             })
             
@@ -1402,7 +1624,7 @@ def generate_banner():
 
 @app.route('/downloads/<path:filepath>')
 def serve_image(filepath):
-    return send_from_directory(BASE_DIR, filepath)
+    return send_from_directory(PROJECTS_DIR, filepath)
 
 def open_browser():
     time.sleep(1.5)
