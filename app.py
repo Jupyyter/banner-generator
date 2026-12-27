@@ -24,6 +24,9 @@ os.makedirs(PROJECTS_DIR, exist_ok=True)
 
 scraper_session = curl_req.Session(impersonate="chrome120")
 
+RO_MONTHS = ["Ianuarie", "Februarie", "Martie", "Aprilie", "Mai", "Iunie", 
+             "Iulie", "August", "Septembrie", "Octombrie", "Noiembrie", "Decembrie"]
+
 HTML_TEMPLATE = """
 <!DOCTYPE html>
 <html lang="en">
@@ -165,6 +168,11 @@ HTML_TEMPLATE = """
                 <span id="keys-status" style="margin-right: 15px; font-size: 13px; font-weight: bold;"></span>
                 <button class="btn-generate" onclick="saveKeys()" type="button" style="background: var(--accent);">Save Keys to Browser</button>
             </div>
+            <hr style="border: 0; border-top: 1px solid var(--border); margin: 15px 0;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span id="rename-status" style="font-size: 13px; font-weight: bold; color: var(--success);"></span>
+                <button class="btn-generate" onclick="renameAllImages()" type="button" style="background: var(--warning); color: #000; padding: 6px 12px; font-size: 13px;">Rename Past Images (Sept 2026 Format)</button>
+            </div>
         </div>
 
         <script>
@@ -184,6 +192,29 @@ HTML_TEMPLATE = """
                 status.innerText = "Keys saved securely.";
                 status.style.color = "var(--success)";
                 setTimeout(() => status.innerText = "", 3000);
+            }
+
+            async function renameAllImages() {
+                const status = document.getElementById('rename-status');
+                status.innerText = "Processing renaming... Please wait.";
+                status.style.color = "var(--text-muted)";
+                
+                try {
+                    let res = await fetch('/rename_all', { method: 'POST' });
+                    let result = await res.json();
+                    
+                    if(result.success) {
+                        status.innerText = `Success! Renamed ${result.renamed} images. Reloading UI...`;
+                        status.style.color = "var(--success)";
+                        setTimeout(() => location.reload(), 1500);
+                    } else {
+                        status.innerText = `Error: ${result.error}`;
+                        status.style.color = "var(--error)";
+                    }
+                } catch (e) {
+                    status.innerText = "Network error during renaming process.";
+                    status.style.color = "var(--error)";
+                }
             }
 
             function toggleDropdown(uniqueId) {
@@ -364,7 +395,7 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                                 bStatus.step2_imgs.forEach(s2 => {
                                     imgHtml += `
                                         <hr class="step2-item" style="border-color: #333; width: 100%; margin: 15px 0;">
-                                        <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${s2.label} Banner Expansion</h4>
+                                        <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${s2.label}</h4>
                                         <div class="step2-item" style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
                                             <div class="banner-res-item" style="flex: 1; min-width: 45%;">
                                                 <h5>FLUX Blended Result</h5>
@@ -699,7 +730,7 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                                 let bannerContainer = document.getElementById(`res-container-${btnContainerId}`);
                                 bannerContainer.innerHTML += `
                                     <hr class="step2-item" style="border-color: #333; width: 100%; margin: 15px 0;">
-                                    <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${result.res1_label} Banner Expansion</h4>
+                                    <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${result.res1_label}</h4>
                                     <div class="step2-item" style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
                                         <div class="banner-res-item" style="flex: 1; min-width: 45%;">
                                             <h5>FLUX Blended Result</h5>
@@ -712,7 +743,7 @@ Stil: luxury cosmetic campaign, editorial beauty photography, glossy magazine ad
                                     </div>
                                     
                                     <hr class="step2-item" style="border-color: #333; width: 100%; margin: 15px 0;">
-                                    <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${result.res2_label} Banner Expansion</h4>
+                                    <h4 class="step2-item" style="text-align:center; color:#fff; margin: 0 0 15px 0; font-size: 16px;">${result.res2_label}</h4>
                                     <div class="step2-item" style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
                                         <div class="banner-res-item" style="flex: 1; min-width: 45%;">
                                             <h5>FLUX Blended Result</h5>
@@ -1254,20 +1285,43 @@ def index():
                 if "Banner_1024x1024_BBox.png" in unimportant_files:
                     status["step1_bbox"] = f"{unimp_search_path}/Banner_1024x1024_BBox.png"
                 
-                # Final images are always meant to be in the root banner folder
-                step2_files = [f for f in files if f.endswith("_After_AI.png")]
+                # Search for final step 2 files dynamically based on Resolution signature avoiding unwanted files
+                step2_files = []
+                for f in files:
+                    if os.path.isdir(os.path.join(banner_dir, f)): continue
+                    if "1024x1024" in f or "Before_AI" in f or "CrispCenter" in f or not f.endswith('.png'): continue
+                    
+                    if re.search(r'\d+[xX]\d+', f):
+                        step2_files.append(f)
+
                 if step2_files:
                     step2_files.sort()
                     for s2 in step2_files:
-                        crisp = s2.replace("_After_AI.png", "_CrispCenter.png")
+                        res_match = re.search(r'(\d+)[xX](\d+)', s2)
+                        res_str = res_match.group(0) if res_match else ""
                         
-                        if crisp in unimportant_files:
-                            crisp_path = f"{unimp_search_path}/{crisp}"
-                        else:
-                            crisp_path = f"{base_path}/{crisp}" if crisp in files else f"{base_path}/{s2}"
-                            
-                        label_match = re.search(r"Banner_(\d+x\d+)_After_AI", s2)
-                        label = label_match.group(1) if label_match else s2
+                        # Derive Crisp file variations accurately handling Old/New names
+                        possible_crisps = [
+                            s2.replace("_After_AI.png", "_CrispCenter.png"),
+                            s2.replace(".png", "_CrispCenter.png"),
+                        ]
+                        if res_str:
+                            possible_crisps.append(f"Banner_{res_str}_CrispCenter.png")
+                            possible_crisps.append(f"Banner_{res_str.lower()}_CrispCenter.png")
+                            possible_crisps.append(f"Banner_{res_str.upper()}_CrispCenter.png")
+                        
+                        crisp_path = f"{base_path}/{s2}"
+                        for pc in possible_crisps:
+                            if pc in unimportant_files:
+                                crisp_path = f"{unimp_search_path}/{pc}"
+                                break
+                            elif pc in files:
+                                crisp_path = f"{base_path}/{pc}"
+                                break
+                                
+                        # Use the actual filename (without .png) for a clean, accurate label in the UI
+                        label = s2.replace('.png', '')
+                        
                         status["step2_imgs"].append({
                             "res": f"{base_path}/{s2}",
                             "crisp": crisp_path,
@@ -1482,6 +1536,13 @@ def generate_banner():
                 "soft studio lighting, uniform empty copy space for text, seamless minimal background, ultra high resolution"
             )
 
+            # Establish standardized filename configuration (E.g. "Septembrie 2026 - BRAND_bannername_1300X300.png")
+            dt = datetime.now()
+            month = RO_MONTHS[dt.month - 1]
+            year = dt.year
+            clean_banner = re.sub(r'^\d+\.\s*', '', banner)
+            brand_clean = brand.strip()
+
             # --- BANNER 1 (Wide: 1300x300 or 2280x660) ---
             scale_ratio1 = res1_h / float(box_h)
             new_w1 = max(1, int(img_1024.width * scale_ratio1))
@@ -1508,9 +1569,10 @@ def generate_banner():
                 paste_x1, paste_y1, new_w1, new_h1
             )
             
+            # Formulate filenames
             file_res1_before = f"Banner_{res1_w}x{res1_h}_Before_AI.png"
-            file_res1_after = f"Banner_{res1_w}x{res1_h}_After_AI.png"
-            file_res1_crisp = f"Banner_{res1_w}x{res1_h}_CrispCenter.png"
+            file_res1_after = f"{month} {year} - {brand_clean}_{clean_banner}_{res1_w}X{res1_h}.png"
+            file_res1_crisp = f"{month} {year} - {brand_clean}_{clean_banner}_{res1_w}X{res1_h}_CrispCenter.png"
             
             # Save Before_AI & CrispCenter to unimportant
             canvas1.save(os.path.join(unimportant_dir, file_res1_before))
@@ -1520,6 +1582,7 @@ def generate_banner():
             
             # Save Final Banner to target_dir
             final_res1.save(os.path.join(target_dir, file_res1_after))
+
 
             # --- BANNER 2 (Small: 418x567 or 1080x990) ---
             if res2_w == 418:
@@ -1539,16 +1602,12 @@ def generate_banner():
                 scaled_box_h = box_h * scale_ratio2
                 
                 # MIDDLE BOTTOM placement:
-                # Horizontally centered
                 box_paste_x = (res2_w - scaled_box_w) / 2.0
-                # bottom_pad from the bottom
                 box_paste_y = res2_h - bottom_pad - scaled_box_h
                 
-                # Get total helper image scaled size
                 new_w2 = max(1, int(img_1024.width * scale_ratio2))
                 new_h2 = max(1, int(img_1024.height * scale_ratio2))
                 
-                # Deduct the internal offset of the bounding box to position the parent image correctly
                 paste_x2 = int(box_paste_x - (bbox[0] * scale_ratio2))
                 paste_y2 = int(box_paste_y - (bbox[1] * scale_ratio2))
                 
@@ -1556,12 +1615,9 @@ def generate_banner():
                 # 1080x990 Logic
                 pad = 45
                 
-                # Constraint 1: 45px padding left/right
                 max_box_w = res2_w - (pad * 2)
-                # Constraint 2: max height 72% (and minimum 45px padding top/bottom)
                 max_box_h = min(res2_h - (pad * 2), res2_h * 0.72)
                 
-                # Calculate scale ratio to make bbox as big as possible within constraints
                 scale_w2 = max_box_w / float(box_w)
                 scale_h2 = max_box_h / float(box_h)
                 scale_ratio2 = min(scale_w2, scale_h2)
@@ -1570,18 +1626,15 @@ def generate_banner():
                 scaled_box_h = box_h * scale_ratio2
                 
                 if box_h > box_w:
-                    # Random bottom left or bottom right
                     if random.random() < 0.5:
                         box_paste_x = pad
                     else:
                         box_paste_x = res2_w - pad - scaled_box_w
                 else:
-                    # Bottom middle
                     box_paste_x = (res2_w - scaled_box_w) / 2.0
                     
                 box_paste_y = res2_h - pad - scaled_box_h
                 
-                # Get total helper image scaled size
                 new_w2 = max(1, int(img_1024.width * scale_ratio2))
                 new_h2 = max(1, int(img_1024.height * scale_ratio2))
                 
@@ -1593,9 +1646,10 @@ def generate_banner():
                 paste_x2, paste_y2, new_w2, new_h2
             )
             
+            # Formulate filenames
             file_res2_before = f"Banner_{res2_w}x{res2_h}_Before_AI.png"
-            file_res2_after = f"Banner_{res2_w}x{res2_h}_After_AI.png"
-            file_res2_crisp = f"Banner_{res2_w}x{res2_h}_CrispCenter.png"
+            file_res2_after = f"{month} {year} - {brand_clean}_{clean_banner}_{res2_w}X{res2_h}.png"
+            file_res2_crisp = f"{month} {year} - {brand_clean}_{clean_banner}_{res2_w}X{res2_h}_CrispCenter.png"
             
             # Save Before_AI & CrispCenter to unimportant
             canvas2.save(os.path.join(unimportant_dir, file_res2_before))
@@ -1609,8 +1663,8 @@ def generate_banner():
             return jsonify({
                 "success": True, 
                 "step": 2,
-                "res1_label": f"{res1_w} x {res1_h}",
-                "res2_label": f"{res2_w} x {res2_h}",
+                "res1_label": file_res1_after.replace('.png', ''),
+                "res2_label": file_res2_after.replace('.png', ''),
                 "images": {
                     "res1": f"{base_path}/{file_res1_after}",
                     "res1_crisp": f"{unimp_base_path}/{file_res1_crisp}",
@@ -1621,6 +1675,89 @@ def generate_banner():
             
         except Exception as e:
             return jsonify({"success": False, "error": str(e)})
+
+
+@app.route('/rename_all', methods=['POST'])
+def rename_all_images():
+    """Loops through all past generated images and enforces the Sept 2026 custom naming format."""
+    renamed_count = 0
+    if not os.path.exists(PROJECTS_DIR):
+        return jsonify({"success": True, "renamed": 0})
+        
+    for session_dir in os.listdir(PROJECTS_DIR):
+        session_path = os.path.join(PROJECTS_DIR, session_dir)
+        if not os.path.isdir(session_path): continue
+        
+        # Extrapolate date properly from the project session_dir if possible
+        try:
+            dt = datetime.strptime(session_dir[:10], "%Y-%m-%d")
+            year = dt.year
+            month = RO_MONTHS[dt.month - 1]
+        except Exception:
+            now = datetime.now()
+            year = now.year
+            month = RO_MONTHS[now.month - 1]
+            
+        for retailer in os.listdir(session_path):
+            ret_path = os.path.join(session_path, retailer)
+            if not os.path.isdir(ret_path): continue
+            
+            for brand in os.listdir(ret_path):
+                brand_path = os.path.join(ret_path, brand)
+                if not os.path.isdir(brand_path): continue
+                
+                for banner in os.listdir(brand_path):
+                    banner_path = os.path.join(brand_path, banner)
+                    if not os.path.isdir(banner_path): continue
+                    
+                    clean_banner = re.sub(r'^\d+\.\s*', '', banner)
+                    brand_clean = brand.strip()
+                    
+                    # Target files in root folder
+                    for f in os.listdir(banner_path):
+                        if os.path.isdir(os.path.join(banner_path, f)): continue
+                        if not f.endswith('.png'): continue
+                        if "1024x1024" in f or "Before_AI" in f or "CrispCenter" in f: continue
+                        
+                        res_match = re.search(r'(\d+)[xX](\d+)', f)
+                        if res_match:
+                            w, h = res_match.groups()
+                            new_name = f"{month} {year} - {brand_clean}_{clean_banner}_{w}X{h}.png"
+                            
+                            if f != new_name:
+                                old_file = os.path.join(banner_path, f)
+                                new_file = os.path.join(banner_path, new_name)
+                                
+                                # Safety handle in case of retries/duplicates existing
+                                counter = 1
+                                base_new_name = new_name
+                                while os.path.exists(new_file) and old_file != new_file:
+                                    new_name = base_new_name.replace(".png", f"_{counter}.png")
+                                    new_file = os.path.join(banner_path, new_name)
+                                    counter += 1
+                                    
+                                os.rename(old_file, new_file)
+                                renamed_count += 1
+                                
+                                # Also fix corresponding Crisp version
+                                possible_crisps = [
+                                    f.replace("_After_AI.png", "_CrispCenter.png"),
+                                    f.replace(".png", "_CrispCenter.png")
+                                ]
+                                
+                                unimp_path = os.path.join(banner_path, "unimportant")
+                                new_crisp_name = new_name.replace(".png", "_CrispCenter.png")
+                                
+                                for pc in possible_crisps:
+                                    if os.path.exists(os.path.join(unimp_path, pc)):
+                                        os.rename(os.path.join(unimp_path, pc), os.path.join(unimp_path, new_crisp_name))
+                                        break
+                                    elif os.path.exists(os.path.join(banner_path, pc)):
+                                        os.rename(os.path.join(banner_path, pc), os.path.join(banner_path, new_crisp_name))
+                                        break
+
+    return jsonify({"success": True, "renamed": renamed_count})
+
 
 @app.route('/downloads/<path:filepath>')
 def serve_image(filepath):

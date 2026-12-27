@@ -3,6 +3,8 @@ node_modules/
 dist/
 build/
 venv/
+Canva_Ready/
+logos/
 projects/
 .idea/
 .vscode/
