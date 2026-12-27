@@ -194,6 +194,23 @@ HTML_TEMPLATE = """
                 setTimeout(() => status.innerText = "", 3000);
             }
 
+            // Shows the project again with the new file names. A plain reload would send the Excel file
+            // a second time and start a new, empty project.
+            function reopenProject() {
+                const project = {{ (tasks[0].session_dir if tasks else '')|tojson }};
+                if (!project) {
+                    location.href = '/';
+                    return;
+                }
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = '/';
+                form.innerHTML = '<input type="hidden" name="load_project">';
+                form.elements.load_project.value = project;
+                document.body.appendChild(form);
+                form.submit();
+            }
+
             async function renameAllImages() {
                 const status = document.getElementById('rename-status');
                 status.innerText = "Processing renaming... Please wait.";
@@ -206,7 +223,7 @@ HTML_TEMPLATE = """
                     if(result.success) {
                         status.innerText = `Success! Renamed ${result.renamed} images. Reloading UI...`;
                         status.style.color = "var(--success)";
-                        setTimeout(() => location.reload(), 1500);
+                        setTimeout(reopenProject, 1500);
                     } else {
                         status.innerText = `Error: ${result.error}`;
                         status.style.color = "var(--error)";
@@ -1677,10 +1694,69 @@ def generate_banner():
             return jsonify({"success": False, "error": str(e)})
 
 
+def rename_banner_images(banner_path, prefix):
+    """Gives the finished images of one banner their current names: prefix_1300X300.png, or ..._1.png if that is taken.
+    Never overwrites an image, and running it again changes nothing. Returns how many images got a new name."""
+    unimp_path = os.path.join(banner_path, "unimportant")
+    finished, hidden = [], []
+    for f in sorted(os.listdir(banner_path)):
+        path = os.path.join(banner_path, f)
+        if os.path.isdir(path) or not f.endswith('.png'): continue
+        if "1024x1024" in f or "Before_AI" in f or not re.search(r'\d+[xX]\d+', f): continue
+
+        if "CrispCenter" not in f:
+            finished.append(f)
+        elif re.search(r'_\d+X\d+_\d+_CrispCenter\.png$', f) and (
+                os.path.exists(os.path.join(unimp_path, f)) or not os.path.exists(path.replace("_CrispCenter", ""))):
+            # Also a finished image: pressing the button twice used to give "..._1.png" this name,
+            # which hid it from the page
+            hidden.append(f)
+
+    renamed = 0
+    for f in hidden + finished:
+        old_file = os.path.join(banner_path, f)
+
+        # The size comes from the image itself, because a banner's name can contain one too ("Gel 2x200ml")
+        try:
+            with Image.open(old_file) as img:
+                w, h = img.size
+        except OSError:
+            continue  # not a readable image: leave it alone
+        new_name = f"{prefix}_{w}X{h}"
+
+        # Already has the right name, with or without the number that a second version gets
+        if re.fullmatch(re.escape(new_name) + r'(_\d+)?\.png', f): continue
+
+        # Its CrispCenter version gets the same new name
+        crisp = f.replace("_After_AI", "").replace("_CrispCenter", "").replace(".png", "_CrispCenter.png")
+        old_crisp = None
+        for folder in (unimp_path, banner_path):
+            path = os.path.join(folder, crisp)
+            if path != old_file and os.path.exists(path):
+                old_crisp = path
+                break
+
+        # If the name is taken, add a number: _1, _2, ...
+        name, counter = new_name, 0
+        while True:
+            new_file = os.path.join(banner_path, f"{name}.png")
+            new_crisp = os.path.join(os.path.dirname(old_crisp), f"{name}_CrispCenter.png") if old_crisp else None
+            if not os.path.exists(new_file) and (new_crisp == old_crisp or not os.path.exists(new_crisp)): break
+            counter += 1
+            name = f"{new_name}_{counter}"
+
+        if new_crisp != old_crisp:
+            os.rename(old_crisp, new_crisp)
+        os.rename(old_file, new_file)
+        renamed += 1
+    return renamed
+
+
 @app.route('/rename_all', methods=['POST'])
 def rename_all_images():
     """Loops through all past generated images and enforces the Sept 2026 custom naming format."""
     renamed_count = 0
+    problems = []
     if not os.path.exists(PROJECTS_DIR):
         return jsonify({"success": True, "renamed": 0})
         
@@ -1713,49 +1789,14 @@ def rename_all_images():
                     clean_banner = re.sub(r'^\d+\.\s*', '', banner)
                     brand_clean = brand.strip()
                     
-                    # Target files in root folder
-                    for f in os.listdir(banner_path):
-                        if os.path.isdir(os.path.join(banner_path, f)): continue
-                        if not f.endswith('.png'): continue
-                        if "1024x1024" in f or "Before_AI" in f or "CrispCenter" in f: continue
-                        
-                        res_match = re.search(r'(\d+)[xX](\d+)', f)
-                        if res_match:
-                            w, h = res_match.groups()
-                            new_name = f"{month} {year} - {brand_clean}_{clean_banner}_{w}X{h}.png"
-                            
-                            if f != new_name:
-                                old_file = os.path.join(banner_path, f)
-                                new_file = os.path.join(banner_path, new_name)
-                                
-                                # Safety handle in case of retries/duplicates existing
-                                counter = 1
-                                base_new_name = new_name
-                                while os.path.exists(new_file) and old_file != new_file:
-                                    new_name = base_new_name.replace(".png", f"_{counter}.png")
-                                    new_file = os.path.join(banner_path, new_name)
-                                    counter += 1
-                                    
-                                os.rename(old_file, new_file)
-                                renamed_count += 1
-                                
-                                # Also fix corresponding Crisp version
-                                possible_crisps = [
-                                    f.replace("_After_AI.png", "_CrispCenter.png"),
-                                    f.replace(".png", "_CrispCenter.png")
-                                ]
-                                
-                                unimp_path = os.path.join(banner_path, "unimportant")
-                                new_crisp_name = new_name.replace(".png", "_CrispCenter.png")
-                                
-                                for pc in possible_crisps:
-                                    if os.path.exists(os.path.join(unimp_path, pc)):
-                                        os.rename(os.path.join(unimp_path, pc), os.path.join(unimp_path, new_crisp_name))
-                                        break
-                                    elif os.path.exists(os.path.join(banner_path, pc)):
-                                        os.rename(os.path.join(banner_path, pc), os.path.join(banner_path, new_crisp_name))
-                                        break
+                    try:
+                        renamed_count += rename_banner_images(banner_path, f"{month} {year} - {brand_clean}_{clean_banner}")
+                    except OSError as e:
+                        # e.g. an image that is open in another program: go on with the other banners
+                        problems.append(f"{banner} ({e.strerror or e})")
 
+    if problems:
+        return jsonify({"success": False, "error": f"Renamed {renamed_count} images, but not all images of: {'; '.join(problems)}"})
     return jsonify({"success": True, "renamed": renamed_count})
 
 

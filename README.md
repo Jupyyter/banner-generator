@@ -62,14 +62,17 @@ Both services are paid. One banner uses one OpenAI image and three fal.ai reques
 
 ```text
 projects/
-└── 2026-05-04_10-30-00/              one folder for each upload
+└── 2026-09-04_10-30-00/              one folder for each upload
     └── SHOP/BRAND/1. Banner name/
-        ├── Banner_1300x300_After_AI.png
-        ├── Banner_418x567_After_AI.png
+        ├── Septembrie 2026 - BRAND_Banner name_1300X300.png
+        ├── Septembrie 2026 - BRAND_Banner name_418X567.png
         └── unimportant/              product pictures and in-between versions
 ```
 
-To open an earlier project with all its images, use **Continue Existing Project** on the start page.
+Finished banners are named by month, brand, banner and size. The month is written in Romanian.
+
+- **Continue Existing Project** on the start page opens an earlier project with all its images.
+- **Rename Past Images** gives the finished banners of every saved project the same kind of name, with the month when that project was started.
 
 ## Good to know
 
